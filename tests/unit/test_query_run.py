@@ -988,6 +988,16 @@ def _result_not_ready() -> httpx.Response:
     )
 
 
+_UNRECOGNISED_NOT_READY_BODIES = [
+    pytest.param({"errorType": "result_not_ready"}, id="missing-message"),
+    pytest.param({"errorType": "result_not_ready", "message": None}, id="null-message"),
+    pytest.param(
+        {"errorType": "RESULT_NOT_READY", "message": "The result is being prepared"},
+        id="upper-case-error-type",
+    ),
+]
+
+
 class TestResultNotReady:
     """A download the server calls not ready goes back to polling status."""
 
@@ -1068,6 +1078,55 @@ class TestResultNotReady:
             self._run(_make_client(), tmp_path / "out.csv")
 
         assert result.call_count == 1
+        assert sleep_mock.call_count == 0
+
+    @respx.mock
+    @pytest.mark.parametrize("body", _UNRECOGNISED_NOT_READY_BODIES)
+    def test_download_409_the_transport_does_not_recognise_is_not_retried(
+        self, tmp_path, body
+    ):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        status = respx.get(STATUS_URL).mock(return_value=_status("AVAILABLE"))
+        result = respx.get(RESULT_URL).mock(
+            side_effect=[
+                httpx.Response(409, json=body),
+                httpx.Response(200, content=b"x"),
+            ]
+        )
+        target = tmp_path / "out.csv"
+
+        with patch(SLEEP) as sleep_mock, pytest.raises(PicSureError) as info:
+            self._run(_make_client(), target)
+
+        assert type(info.value) is PicSureValidationError
+        assert "the query download" in str(info.value)
+        assert "HTTP 409" in str(info.value)
+        assert status.call_count == 1
+        assert result.call_count == 1
+        assert sleep_mock.call_count == 0
+        assert not target.exists()
+
+    @respx.mock
+    @pytest.mark.parametrize("body", _UNRECOGNISED_NOT_READY_BODIES)
+    def test_status_409_the_transport_does_not_recognise_is_not_polled_again(
+        self, tmp_path, body
+    ):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        status = respx.get(STATUS_URL).mock(
+            side_effect=[httpx.Response(409, json=body), _status("AVAILABLE")]
+        )
+        result = respx.get(RESULT_URL).mock(
+            return_value=httpx.Response(200, content=b"x")
+        )
+
+        with patch(SLEEP) as sleep_mock, pytest.raises(PicSureError) as info:
+            self._run(_make_client(), tmp_path / "out.csv")
+
+        assert type(info.value) is PicSureValidationError
+        assert "the query status check" in str(info.value)
+        assert "HTTP 409" in str(info.value)
+        assert status.call_count == 1
+        assert result.call_count == 0
         assert sleep_mock.call_count == 0
 
     @respx.mock
