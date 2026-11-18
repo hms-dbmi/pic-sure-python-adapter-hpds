@@ -505,7 +505,9 @@ class Session:
         The adapter does not decide which queries may be saved. The
         server does, and when it refuses one the call raises
         ``PicSureValidationError`` quoting the server's message, and
-        nothing is saved.
+        nothing is saved. A query built with ``sample=True`` is taken
+        only as ``"participant"``, ``"timestamp"`` or ``"pfb"``, and only
+        while the server has sample datasets switched on.
 
         Args:
             query: A Query, Clause, or ClauseGroup.
@@ -531,6 +533,9 @@ class Session:
             >>> qid = session.saveQueryByName(my_query, "Cohort 2026-Q2")
             >>> qid = session.saveQueryByName(
             ...     my_query, "Cohort 2026-Q2", overwrite=True
+            ... )
+            >>> qid = session.saveQueryByName(
+            ...     sample_query, "Cohort preview", type="participant"
             ... )
             >>> later = session.loadQueryByID(qid)
         """

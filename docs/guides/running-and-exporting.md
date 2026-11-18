@@ -154,6 +154,19 @@ The adapter goes back to polling status and downloads again once the result
 is available. That wait counts against the same time budget as the rest of
 the export, the `timeout` given to `connect()`.
 
+To save a sample query with `saveQueryByName`, save it as one of the
+dataframe types by passing `type`:
+
+```python
+preview = picsure.buildQuery(phenotypicFilter=my_filter, sample=True)
+qid = session.saveQueryByName(preview, "Cohort preview", type="participant")
+```
+
+`saveQueryByName` saves a query as a count unless you pass `type`, and the
+adapter sends whatever you ask for. The server refuses a sample count, so
+saving a sample query without a dataframe `type` raises
+`PicSureValidationError` with the server's message and saves nothing.
+
 A saved sample query keeps the flag when you load it with `loadQueryByID`,
 whether the adapter or the PIC-SURE web UI saved it. It always comes back as
 a `Query` with `sample`
