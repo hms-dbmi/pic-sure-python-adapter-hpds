@@ -2178,6 +2178,82 @@ class TestBuildQueryBodySample:
         sent = json.loads(submit.calls[0].request.content)
         assert sent["query"]["sample"] is True
 
+    @respx.mock
+    def test_run_query_sends_sample_with_a_timestamp_submit(self):
+        from picsure._services.query_build import buildQuery
+
+        submit, _, _ = _mock_async_result(b"id,date,val\n1,2024-01-01,120\n")
+
+        q = buildQuery(includeConcepts=["\\bmi\\"], sample=True)
+        run_query(_make_client(), q, "timestamp", backend="auth")
+
+        assert _request_bodies(submit) == [
+            {
+                "query": {
+                    "select": ["\\bmi\\"],
+                    "phenotypicClause": None,
+                    "genomicFilters": [],
+                    "expectedResultType": "DATAFRAME_TIMESERIES",
+                    "picsureId": None,
+                    "id": None,
+                    "sample": True,
+                }
+            }
+        ]
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        ("query_type", "result_type"),
+        [("participant", "DATAFRAME"), ("timestamp", "DATAFRAME_TIMESERIES")],
+    )
+    def test_run_query_without_sample_submits_exactly_the_body_it_always_did(
+        self, query_type, result_type
+    ):
+        from picsure._services.query_build import buildQuery
+
+        submit, _, _ = _mock_async_result(b"id,date,val\n1,2024-01-01,120\n")
+
+        q = buildQuery(phenotypicFilter=_simple_clause(), includeConcepts=["\\bmi\\"])
+        run_query(_make_client(), q, query_type, backend="auth")
+
+        assert submit.call_count == 1
+        assert submit.calls[0].request.content == (
+            b'{"query":{"select":["\\\\bmi\\\\","\\\\phs1\\\\sex\\\\"],'
+            b'"phenotypicClause":{"phenotypicFilterType":"FILTER",'
+            b'"conceptPath":"\\\\phs1\\\\sex\\\\","not":false,"values":["Male"]},'
+            b'"genomicFilters":[],"expectedResultType":"' + result_type.encode() + b'",'
+            b'"picsureId":null,"id":null}}'
+        )
+
+    @respx.mock
+    def test_a_count_without_sample_submits_exactly_the_body_it_always_did(self):
+        from picsure._services.query_build import buildQuery
+
+        sync = respx.post(QUERY_URL).mock(
+            return_value=httpx.Response(200, content=b"42")
+        )
+
+        q = buildQuery(phenotypicFilter=_simple_clause())
+        run_query(_make_client(), q, "count", backend="auth")
+
+        assert _request_bodies(sync) == [
+            {
+                "query": {
+                    "select": ["\\phs1\\sex\\"],
+                    "phenotypicClause": {
+                        "phenotypicFilterType": "FILTER",
+                        "conceptPath": "\\phs1\\sex\\",
+                        "not": False,
+                        "values": ["Male"],
+                    },
+                    "genomicFilters": [],
+                    "expectedResultType": "COUNT",
+                    "picsureId": None,
+                    "id": None,
+                }
+            }
+        ]
+
 
 class TestVariantResultParsing:
     def test_resolve_new_query_types(self):
