@@ -983,7 +983,7 @@ class TestDictionaryRefusalIsNotAvailability:
         with pytest.raises(PicSureAuthorizationError) as exc_info:
             searchDictionary(_make_client(), "sex")
         message = str(exc_info.value)
-        assert "not authorized for it" in message
+        assert "does not have access to this request" in message
         assert "unavailable" not in message
 
     @respx.mock
