@@ -59,7 +59,8 @@ def save_query_by_name(
     function never polls its status and never downloads its result.
 
     Nothing about the query is refused here on the server's behalf. A
-    query the server will not take as ``query_type`` is sent, and the
+    query the server will not take as ``query_type``, a sample query
+    saved as anything but a dataframe type among them, is sent, and the
     server's 400 is raised as :class:`PicSureValidationError` quoting the
     server's message. No named record is written in that case.
 

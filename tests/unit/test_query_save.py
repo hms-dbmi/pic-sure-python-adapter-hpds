@@ -7,6 +7,7 @@ import pytest
 import respx
 
 from picsure._models.clause import Clause, PhenotypicFilterType
+from picsure._models.query import Query
 from picsure._models.query_type import QueryType
 from picsure._services._hpds_paths import (
     NAMED_DATASET_COLLECTION_PATH,
@@ -742,12 +743,39 @@ class TestSaveQueryByNameTransportErrors:
             )
 
 
+_WRONG_RESULT_TYPE_MESSAGE = (
+    "Sample datasets are not available for the result type COUNT. They are "
+    "only available for the result types DATAFRAME, DATAFRAME_PFB and "
+    "DATAFRAME_TIMESERIES."
+)
+_SAMPLE_DISABLED_MESSAGE = (
+    "Sample datasets are not available in this PIC-SURE environment. Remove "
+    "the sample option to run the full export."
+)
+_REQUEST_ID = "0b9c4d0e-6f3a-4f5e-9d55-2f0d6c1c7a11"
+
+
 def _mock_successful_save() -> respx.Route:
     """Mock an empty listing, a submit and a create, and return the submit."""
     respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=[]))
     respx.post(SAVE_URL).mock(return_value=httpx.Response(201))
     return respx.post(SUBMIT_URL).mock(
         return_value=httpx.Response(200, json={"picsureResultId": QUERY_ID})
+    )
+
+
+def _mock_refused_submit(error_type: str, message: str) -> respx.Route:
+    """Mock a submit the server refuses with its 400 error body."""
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=[]))
+    return respx.post(SUBMIT_URL).mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "errorType": error_type,
+                "message": message,
+                "requestId": _REQUEST_ID,
+            },
+        )
     )
 
 
@@ -794,6 +822,7 @@ class TestSaveQueryByNameResultType:
 
         assert qid == QUERY_ID
         assert _submitted_query(submit)["expectedResultType"] == expected_result_type
+        assert "sample" not in _submitted_query(submit)
 
     @pytest.mark.parametrize("query_type", ["participant", "timestamp", "pfb"])
     @respx.mock
@@ -842,6 +871,79 @@ class TestSaveQueryByNameResultType:
             "archived": False,
             "metadata": {},
         }
+
+
+class TestSaveQueryByNameSample:
+    @pytest.mark.parametrize(
+        ("query_type", "expected_result_type"),
+        [
+            ("participant", "DATAFRAME"),
+            ("timestamp", "DATAFRAME_TIMESERIES"),
+            ("pfb", "DATAFRAME_PFB"),
+        ],
+    )
+    @respx.mock
+    def test_a_sample_query_saved_as_a_dataframe_type_sends_sample(
+        self, query_type, expected_result_type
+    ):
+        submit = _mock_successful_save()
+
+        qid = save_query_by_name(
+            _client(),
+            Query(phenotypicFilter=_clause(), sample=True),
+            "fun",
+            backend="auth",
+            query_type=query_type,
+        )
+
+        assert qid == QUERY_ID
+        assert _submitted_query(submit)["sample"] is True
+        assert _submitted_query(submit)["expectedResultType"] == expected_result_type
+
+    @respx.mock
+    def test_a_sample_count_is_sent_and_the_server_message_is_raised(self):
+        submit = _mock_refused_submit("bad_request", _WRONG_RESULT_TYPE_MESSAGE)
+        create = respx.post(SAVE_URL).mock(return_value=httpx.Response(201))
+        update = respx.put(_ITEM_URL).mock(return_value=httpx.Response(204))
+
+        with pytest.raises(PicSureValidationError) as raised:
+            save_query_by_name(
+                _client(),
+                Query(phenotypicFilter=_clause(), sample=True),
+                "fun",
+                backend="auth",
+            )
+
+        assert str(raised.value) == (
+            "The server rejected the saveQueryByName query submit (HTTP 400, "
+            f"bad_request). The server said: {_WRONG_RESULT_TYPE_MESSAGE}"
+        )
+        assert _submitted_query(submit)["sample"] is True
+        assert _submitted_query(submit)["expectedResultType"] == "COUNT"
+        assert submit.call_count == 1
+        assert not create.called
+        assert not update.called
+
+    @respx.mock
+    def test_sample_disabled_surfaces_the_error_type_and_message(self):
+        submit = _mock_refused_submit("sample_disabled", _SAMPLE_DISABLED_MESSAGE)
+        create = respx.post(SAVE_URL).mock(return_value=httpx.Response(201))
+
+        with pytest.raises(PicSureValidationError) as raised:
+            save_query_by_name(
+                _client(),
+                Query(phenotypicFilter=_clause(), sample=True),
+                "fun",
+                backend="auth",
+                query_type="participant",
+            )
+
+        assert str(raised.value) == (
+            "The server rejected the saveQueryByName query submit (HTTP 400, "
+            f"sample_disabled). The server said: {_SAMPLE_DISABLED_MESSAGE}"
+        )
+        assert _submitted_query(submit)["sample"] is True
+        assert not create.called
 
 
 class TestNameAllowListIsOneConstant:

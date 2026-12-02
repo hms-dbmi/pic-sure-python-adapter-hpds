@@ -709,6 +709,11 @@ class TestTranslatorReturnsPublicErrors:
 
 
 _REQUEST_ID = "0b9c4d0e-6f3a-4f5e-9d55-2f0d6c1c7a11"
+_WRONG_RESULT_TYPE_MESSAGE = (
+    "Sample datasets are not available for the result type COUNT. They are "
+    "only available for the result types DATAFRAME, DATAFRAME_PFB and "
+    "DATAFRAME_TIMESERIES."
+)
 
 
 def _error_body(error_type: object, message: object) -> str:
@@ -720,6 +725,43 @@ def _error_body(error_type: object, message: object) -> str:
 
 class TestJsonRefusalBody:
     """A 4xx JSON body is quoted as its message, not as raw JSON."""
+
+    SAVE = "the saveQueryByName query submit"
+
+    def test_a_sample_on_an_unsupported_type_reads_as_the_server_message(self):
+        result = translate_transport_error(
+            TransportValidationError(
+                400, _error_body("bad_request", _WRONG_RESULT_TYPE_MESSAGE)
+            ),
+            operation=self.SAVE,
+        )
+        assert type(result) is PicSureValidationError
+        assert str(result) == (
+            "The server rejected the saveQueryByName query submit (HTTP 400, "
+            "bad_request). The server said: Sample datasets are not available "
+            "for the result type COUNT. They are only available for the result "
+            "types DATAFRAME, DATAFRAME_PFB and DATAFRAME_TIMESERIES."
+        )
+
+    def test_sample_disabled_reads_as_the_server_message(self):
+        result = translate_transport_error(
+            TransportValidationError(
+                400,
+                _error_body(
+                    "sample_disabled",
+                    "Sample datasets are not available in this PIC-SURE "
+                    "environment. Remove the sample option to run the full "
+                    "export.",
+                ),
+            ),
+            operation=self.SAVE,
+        )
+        assert str(result) == (
+            "The server rejected the saveQueryByName query submit (HTTP 400, "
+            "sample_disabled). The server said: Sample datasets are not "
+            "available in this PIC-SURE environment. Remove the sample option "
+            "to run the full export."
+        )
 
     def test_the_request_id_stays_out_of_the_message(self):
         result = translate_transport_error(
