@@ -32,12 +32,14 @@ from picsure._services._hpds_paths import (
 )
 from picsure._transport.client import PicSureClient, json_object
 from picsure._transport.errors import (
+    TransportBackendNotConfiguredError,
     TransportConnectionError,
     TransportConsentLookupError,
     TransportError,
     TransportRateLimitError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
 )
 from picsure.errors import (
@@ -167,9 +169,14 @@ def _raise_query_error(exc: TransportError, resolved_type: str) -> NoReturn:
 
     A 5xx on a variant result type is the backend signalling it does not
     serve that output yet (not a transient outage); surface it clearly.
+    A 503 carrying ``backend_not_configured`` is excluded: it means the
+    deployment has no backend for the route at all, which the translator
+    names as a configuration error whatever the result type.
     """
-    if isinstance(exc, TransportServerError) and resolved_type in (
-        _VARIANT_RESULT_TYPES
+    if (
+        isinstance(exc, TransportServerError)
+        and not isinstance(exc, TransportBackendNotConfiguredError)
+        and resolved_type in _VARIANT_RESULT_TYPES
     ):
         raise PicSureQueryError(
             f"{_VARIANT_RESULT_UNSUPPORTED} (The server returned "
@@ -258,8 +265,14 @@ def run_async_query_to_file(
        or is not finished after all. The server has a run in flight in
        each case, so after a sleep on the same 1s, 2s, 4s, 8s, 10s
        schedule the flow returns to step 2 and downloads again once
-       the status is ``AVAILABLE``. A status poll answered with that
-       same 409 counts as still running.
+       the status is ``AVAILABLE``. A download answered with a 503
+       carrying ``service_unavailable``, another request for the same
+       query still in progress, takes the same path. A status poll
+       answered with that same 409 counts as still running.
+
+    A 503 carrying ``backend_not_configured`` on any of the three
+    routes is a server configuration error and raises at once, with no
+    retry.
 
     The transport resends the status poll and the download only when
     the request provably never reached the server, the rule the submit
@@ -295,8 +308,8 @@ def run_async_query_to_file(
             finishes the job with status ``ERROR``.
         PicSureConnectionError: If the budget passes with the job still
             unfinished or its result still not ready to download; when
-            the last poll failed rather than answered, that failure
-            decides the message and the class, so the
+            the last poll or download failed rather than answered, that
+            failure decides the message and the class, so the
             narrower :class:`~picsure.errors.PicSureServerError` or
             :class:`~picsure.errors.PicSureConsentLookupError` is
             raised, and it is chained as the cause. Also if the submit
@@ -304,7 +317,10 @@ def run_async_query_to_file(
             answers 5xx, the last arriving as
             :class:`~picsure.errors.PicSureServerError`. A rejected
             certificate on any step arrives as
-            :class:`~picsure.errors.PicSureTLSError`.
+            :class:`~picsure.errors.PicSureTLSError`, and a 503 carrying
+            ``backend_not_configured`` on any step as a
+            :class:`~picsure.errors.PicSureServerError` naming a server
+            configuration error.
         PicSureValidationError: If the server rejects a step with a 4xx
             other than 401, 403, 404 and 429.
         PicSureAuthError: If the server answers 401 or 403.
@@ -327,13 +343,12 @@ def run_async_query_to_file(
         )
         try:
             _download_result(client, backend, query_id, target, operation=operation)
-        except TransportResultNotReadyError as not_ready:
-            download_was_not_ready = True
+        except (TransportResultNotReadyError, TransportServiceBusyError) as retry:
+            if isinstance(retry, TransportResultNotReadyError):
+                download_was_not_ready = True
             remaining = budget - (time.monotonic() - started)
             if remaining <= 0:
-                raise _budget_exceeded(
-                    operation, query_id, budget, not_ready
-                ) from not_ready
+                raise _budget_exceeded(operation, query_id, budget, retry) from retry
             time.sleep(min(interval, remaining))
             interval = min(interval * 2, _MAX_POLL_INTERVAL_SECONDS)
         else:
@@ -438,9 +453,10 @@ def _is_transient(exc: TransportError) -> bool:
     running the job again, which is the same as still running. A
     rejected certificate cannot clear on its own, and neither can a
     refusal by status, a 404 or a validation error, a 409 without that
-    error type included, so those are not retried.
+    error type included, or a 503 carrying ``backend_not_configured``,
+    so those are not retried.
     """
-    if isinstance(exc, TransportTLSError):
+    if isinstance(exc, (TransportTLSError, TransportBackendNotConfiguredError)):
         return False
     return isinstance(
         exc,
@@ -612,11 +628,14 @@ def _download_result(
         TransportResultNotReadyError: Untranslated, when the server
             answers that the result is not ready, so the caller can go
             back to polling status.
+        TransportServiceBusyError: Untranslated, when the server answers
+            that another request for the query is still in progress, so
+            the caller can wait and download again.
     """
     result_path = query_result_path(backend, query_id)
     try:
         client.get_raw_to_file(result_path, target, resend_after_send=False)
-    except TransportResultNotReadyError:
+    except (TransportResultNotReadyError, TransportServiceBusyError):
         raise
     except TransportError as exc:
         raise translate_transport_error(exc, operation=f"{operation} download") from exc

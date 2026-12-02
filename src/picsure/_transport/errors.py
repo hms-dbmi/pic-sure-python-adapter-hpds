@@ -106,6 +106,29 @@ class TransportServerError(TransportError):
         super().__init__(f"HTTP {status_code}: {self.body[:200]}")
 
 
+class TransportServiceBusyError(TransportServerError):
+    """HTTP 503 carrying ``errorType: service_unavailable``.
+
+    The server sends this when another request for the same query is
+    still in progress and holds the query's lock. The busy request has
+    a run or a download in flight, so the job flow waits and sends the
+    download again rather than failing. Everywhere else it is the
+    :class:`TransportServerError` it subclasses, and translates and
+    resends the same way.
+    """
+
+
+class TransportBackendNotConfiguredError(TransportServerError):
+    """HTTP 503 carrying ``errorType: backend_not_configured``.
+
+    The deployment has no HPDS backend configured for the route that
+    was called. That is a server configuration problem that does not
+    clear on its own, so nothing resends or polls through it, and the
+    translator names it as a configuration error rather than as a
+    temporary outage.
+    """
+
+
 class _TransportStructuredError(TransportError):
     """Base class for server responses with a documented error payload.
 

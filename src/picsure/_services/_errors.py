@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from picsure._transport.errors import (
     TransportAuthenticationError,
+    TransportBackendNotConfiguredError,
     TransportConsentDeniedError,
     TransportConsentLookupError,
     TransportError,
@@ -22,6 +23,7 @@ from picsure._transport.errors import (
     TransportRateLimitError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
     TransportValidationError,
     redact_credentials,
@@ -46,6 +48,9 @@ _NEW_TOKEN_ADVICE = (
     "picsure.connect(token=...)."
 )
 
+_FORBIDDEN_ERROR_TYPE = "forbidden"
+_NOT_THE_OWNER_MESSAGE = "only the user who submitted this query"
+_STALE_LONG_TERM_TOKEN_MESSAGE = "cannot find matched long term token"
 
 _SERVER_MESSAGE_MAX_CHARS = 1000
 _ERROR_TYPE_MAX_CHARS = 100
@@ -65,10 +70,17 @@ class _ServerRefusal:
             carried an error type.
         said: The trailing sentence quoting the server, with its leading
             space, or the empty string when there is nothing to quote.
+        error_type: The cleaned ``errorType`` the body carried, or the
+            empty string when it carried none or was not a JSON object
+            with a quotable ``message``.
+        message: The cleaned ``message`` the body carried, or the empty
+            string under the same conditions.
     """
 
     status_label: str
     said: str
+    error_type: str = ""
+    message: str = ""
 
 
 def _server_refusal(status_code: int, body: str) -> _ServerRefusal:
@@ -116,7 +128,7 @@ def _server_refusal(status_code: int, body: str) -> _ServerRefusal:
         payload.get("errorType"), max_chars=_ERROR_TYPE_MAX_CHARS
     )
     status_label = f"HTTP {status_code}, {named}" if named else plain.status_label
-    return _ServerRefusal(status_label, f" The server said: {quoted}")
+    return _ServerRefusal(status_label, f" The server said: {quoted}", named, quoted)
 
 
 def _printable_server_text(value: object, *, max_chars: int) -> str:
@@ -250,10 +262,14 @@ def translate_transport_error(
         :class:`PicSureAuthorizationError` (or
         :class:`PicSureConsentDeniedError`), an unreachable server
         :class:`PicSureConnectionError`, and a 5xx
-        :class:`PicSureServerError`. A result the server reports as not
-        ready becomes :class:`PicSureConnectionError` too, because the
-        job flow polls through it and only one that outlived the wait
-        gets this far.
+        :class:`PicSureServerError`. A 503 carrying
+        ``backend_not_configured`` is a :class:`PicSureServerError` that
+        names a server configuration error, and one carrying
+        ``service_unavailable`` a :class:`PicSureServerError` that says
+        another request for the query is still running. A result the
+        server reports as not ready becomes
+        :class:`PicSureConnectionError` too, because the job flow polls
+        through it and only one that outlived the wait gets this far.
     """
     if isinstance(exc, TransportConsentDeniedError):
         return PicSureConsentDeniedError(
@@ -303,6 +319,20 @@ def translate_transport_error(
         return PicSureConnectionError(
             rate_limit_message(exc, suffix=f" on {operation}")
         )
+    if isinstance(exc, TransportBackendNotConfiguredError):
+        refusal = _server_refusal(exc.status_code, exc.body)
+        return PicSureServerError(
+            f"The PIC-SURE server is not configured to run {operation} "
+            f"({refusal.status_label}). This is a server configuration error, "
+            f"not a temporary outage, so trying again will not help; report it "
+            f"to the administrators of this PIC-SURE deployment.{refusal.said}"
+        )
+    if isinstance(exc, TransportServiceBusyError):
+        refusal = _server_refusal(exc.status_code, exc.body)
+        return PicSureServerError(
+            f"The server was still busy with another request for {operation} "
+            f"({refusal.status_label}). Try again shortly.{refusal.said}"
+        )
     return _unreachable_error(exc, operation=operation)
 
 
@@ -340,9 +370,8 @@ def _refusal_error(
 ) -> PicSureAuthError:
     """Split a 401/403 refusal into a token problem and a permission problem.
 
-    The 403 wording stops short of asserting the token is good: PSAMA
-    answers 403 rather than 401 for a stale token on some routes, so a
-    message that promised "your token is valid" would be wrong there.
+    A 403 is explained by :func:`_forbidden_explanation`, which reads
+    the server's reason rather than guessing at it.
     """
     refusal = _server_refusal(exc.status_code, exc.body)
     if exc.status_code == 401:
@@ -354,10 +383,36 @@ def _refusal_error(
             f"{refusal.said}"
         )
     return PicSureAuthorizationError(
-        f"PIC-SURE refused {operation} ({refusal.status_label}): this account "
-        f"is not authorized for it. This is a permissions decision, not a "
-        f"server outage. Check that "
-        f"the account holds the privilege or study approval the request needs; if "
-        f"it should, the token may be stale or issued for a different environment, "
-        f"so try a fresh one.{refusal.said}"
+        f"PIC-SURE refused {operation} ({refusal.status_label}). "
+        f"{_forbidden_explanation(refusal)}{refusal.said}"
     )
+
+
+def _forbidden_explanation(refusal: _ServerRefusal) -> str:
+    """Pick the sentence that explains a 403 from the server's reason.
+
+    The server answers ``errorType: forbidden`` for three different
+    causes and tells them apart only in ``message``. Two are matched by
+    the start of that message, ignoring case: the query service's
+    refusal to show one user's query to another, and PSAMA's refusal of
+    a long-term token that no longer matches the one on record. Every
+    other 403, including a message this adapter does not recognise and
+    a body that is not JSON, gets the access-denied sentence, so a
+    reworded server message falls back to the general case rather than
+    to a wrong specific one.
+
+    Args:
+        refusal: The 403 body as :func:`_server_refusal` read it.
+
+    Returns:
+        One or two sentences, without a leading space.
+    """
+    if refusal.error_type == _FORBIDDEN_ERROR_TYPE:
+        reason = refusal.message.casefold()
+        if reason.startswith(_NOT_THE_OWNER_MESSAGE):
+            return (
+                "This query was submitted by another user; only its owner can read it."
+            )
+        if reason.startswith(_STALE_LONG_TERM_TOKEN_MESSAGE):
+            return f"Your token is no longer valid. {_NEW_TOKEN_ADVICE}"
+    return "Your account does not have access to this request."

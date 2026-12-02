@@ -36,6 +36,7 @@ from picsure._dev.events import Event
 from picsure._dev.redaction import body_is_sensitive
 from picsure._transport.errors import (
     TransportAuthenticationError,
+    TransportBackendNotConfiguredError,
     TransportConnectionError,
     TransportConsentDeniedError,
     TransportConsentLookupError,
@@ -44,6 +45,7 @@ from picsure._transport.errors import (
     TransportRateLimitError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
     TransportValidationError,
 )
@@ -963,7 +965,10 @@ def _status_error(status: int, body: str, response: httpx.Response) -> Transport
       falls through to the rules below.
     * 404, then 429 with its ``Retry-After`` header.
     * Any other 4xx is a validation failure.
-    * Anything left, meaning 5xx, is a server error.
+    * Anything left, meaning 5xx, is a server error. A 503 carrying
+      ``service_unavailable`` or ``backend_not_configured`` becomes the
+      matching :class:`TransportServerError` subclass, through
+      :func:`_server_transport_error`.
 
     Args:
         status: The response status code.
@@ -986,7 +991,47 @@ def _status_error(status: int, body: str, response: httpx.Response) -> Transport
         )
     if 400 <= status < 500:
         return TransportValidationError(status, body)
+    return _server_transport_error(status, body)
+
+
+def _server_transport_error(status: int, body: str) -> TransportServerError:
+    """Build the transport error for a 5xx, refined by its ``errorType``.
+
+    Two error types are recognised, each on a 503 only, the one status
+    the server sends them with: ``service_unavailable``, another request
+    for the same query still holding its lock, and
+    ``backend_not_configured``, a deployment with no HPDS backend for
+    the route. Both stay :class:`TransportServerError` subclasses, so a
+    caller that does not tell them apart sees the 5xx it always did.
+    Any other 5xx, and a 503 whose body carries neither type, is a plain
+    :class:`TransportServerError`.
+
+    Args:
+        status: The response status code, 500 or above.
+        body: The response body as text.
+
+    Returns:
+        The transport exception for this status, ready to raise.
+    """
+    if status == 503:
+        error_type = _body_error_type(body)
+        if error_type == "service_unavailable":
+            return TransportServiceBusyError(status, body)
+        if error_type == "backend_not_configured":
+            return TransportBackendNotConfiguredError(status, body)
     return TransportServerError(status, body)
+
+
+def _body_error_type(body: str) -> str | None:
+    """Return the string ``errorType`` of a JSON object body, if it has one."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error_type = payload.get("errorType")
+    return error_type if isinstance(error_type, str) else None
 
 
 def _raise_for_status(status: int, body: str, response: httpx.Response) -> None:
@@ -1017,7 +1062,9 @@ def _is_resendable_server_error(
     A structured consent failure is the server reporting a decision it
     could not reach, not an outage, and it maps to a class of its own
     rather than to :class:`TransportServerError`; re-sending it changes
-    nothing, so it never is.  A plain 5xx is re-sent only when
+    nothing, so it never is.  Nor is a 503 carrying
+    ``backend_not_configured``, a configuration problem that the same
+    request meets again.  Any other 5xx is re-sent only when
     ``resend_after_send`` allows it, which is a GET that has not opted
     out, because a POST the server already saw may have partially
     executed.
@@ -1030,7 +1077,11 @@ def _is_resendable_server_error(
     Returns:
         ``True`` when another attempt is safe and worth making.
     """
-    return isinstance(error, TransportServerError) and resend_after_send
+    return (
+        isinstance(error, TransportServerError)
+        and not isinstance(error, TransportBackendNotConfiguredError)
+        and resend_after_send
+    )
 
 
 def _refusal_transport_error(status: int, body: str) -> TransportError:

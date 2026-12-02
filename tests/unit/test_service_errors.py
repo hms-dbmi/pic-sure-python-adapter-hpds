@@ -16,6 +16,7 @@ from picsure._services._errors import (
 )
 from picsure._transport.errors import (
     TransportAuthenticationError,
+    TransportBackendNotConfiguredError,
     TransportConnectionError,
     TransportConsentDeniedError,
     TransportConsentLookupError,
@@ -23,6 +24,7 @@ from picsure._transport.errors import (
     TransportRateLimitError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
     TransportValidationError,
 )
@@ -66,6 +68,28 @@ class TestUnauthenticated:
             " The server said: Token is invalid or expired"
         )
 
+    def test_401_keeps_its_wording_whatever_reason_the_body_gives(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                401,
+                _error_body(
+                    "unauthorized",
+                    "Cannot find matched long term token, your token might have "
+                    "been refreshed.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthenticationError
+        assert str(result) == (
+            "Your PIC-SURE token was rejected on the dictionary search (HTTP 401, "
+            "unauthorized). The token is missing, malformed, or expired. This is "
+            "not a permissions problem and not a server outage. Copy a fresh token "
+            "from the PIC-SURE user interface and pass it as "
+            "picsure.connect(token=...). The server said: Cannot find matched long "
+            "term token, your token might have been refreshed."
+        )
+
     def test_401_message_does_not_blame_availability(self):
         result = translate_transport_error(
             TransportAuthenticationError(401, "unauthorized"),
@@ -89,7 +113,7 @@ class TestUnauthenticated:
 
 
 class TestUnauthorized:
-    """403: the token is fine, the permission is not."""
+    """403: the server's reason picks the explanation."""
 
     def test_403_raises_authorization_error(self):
         result = translate_transport_error(
@@ -98,18 +122,99 @@ class TestUnauthorized:
         )
         assert type(result) is PicSureAuthorizationError
 
-    def test_403_message_names_the_permission_not_the_token(self):
+    def test_403_without_a_recognised_reason_says_the_account_lacks_access(self):
         result = translate_transport_error(
             TransportAuthenticationError(403, "Forbidden"),
             operation=OPERATION,
         )
         assert str(result) == (
-            "PIC-SURE refused the dictionary search (HTTP 403): this account is "
-            "not authorized for it. This is a permissions decision, not a server "
-            "outage. Check that the account holds the privilege or study approval "
-            "the request needs; if it should, the token may be stale or issued for "
-            "a different environment, so try a fresh one. The server said: Forbidden"
+            "PIC-SURE refused the dictionary search (HTTP 403). Your account does "
+            "not have access to this request. The server said: Forbidden"
         )
+
+    def test_403_access_rule_denial_says_the_account_lacks_access(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403, _error_body("forbidden", "User doesn't have enough privileges.")
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). Your "
+            "account does not have access to this request. The server said: "
+            "User doesn't have enough privileges."
+        )
+
+    def test_403_on_another_users_query_names_the_owner(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403,
+                _error_body(
+                    "forbidden", "Only the user who submitted this query can read it"
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). This "
+            "query was submitted by another user; only its owner can read it. The "
+            "server said: Only the user who submitted this query can read it"
+        )
+
+    def test_403_on_a_stale_long_term_token_asks_for_a_fresh_token(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403,
+                _error_body(
+                    "forbidden",
+                    "Cannot find matched long term token, your token might have "
+                    "been refreshed.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). Your "
+            "token is no longer valid. Copy a fresh token from the PIC-SURE user "
+            "interface and pass it as picsure.connect(token=...). The server said: "
+            "Cannot find matched long term token, your token might have been "
+            "refreshed."
+        )
+
+    @pytest.mark.parametrize(
+        ("error_type", "message"),
+        [
+            pytest.param(
+                "bad_request",
+                "Only the user who submitted this query can read it",
+                id="owner-message-under-another-error-type",
+            ),
+            pytest.param(
+                None,
+                "Cannot find matched long term token, your token might have "
+                "been refreshed.",
+                id="stale-token-message-without-an-error-type",
+            ),
+            pytest.param(
+                "forbidden",
+                "Access denied: only the user who submitted this query can read it",
+                id="owner-wording-not-at-the-start",
+            ),
+        ],
+    )
+    def test_403_reason_that_does_not_match_exactly_falls_back_to_access_denied(
+        self, error_type, message
+    ):
+        result = translate_transport_error(
+            TransportAuthenticationError(403, _error_body(error_type, message)),
+            operation=OPERATION,
+        )
+        assert "Your account does not have access to this request." in str(result)
+        assert "only its owner" not in str(result)
+        assert "no longer valid" not in str(result)
 
     def test_403_message_does_not_blame_availability(self):
         result = translate_transport_error(
@@ -124,16 +229,14 @@ class TestUnauthorized:
             TransportAuthenticationError(403, "Forbidden"),
             operation=OPERATION,
         )
-        message = str(result)
-        assert "token is valid" not in message
-        assert "the token may be stale" in message
+        assert "token is valid" not in str(result)
 
     def test_403_with_an_empty_body_omits_the_server_quote(self):
         result = translate_transport_error(
             TransportAuthenticationError(403, ""), operation=OPERATION
         )
         assert "The server said" not in str(result)
-        assert str(result).endswith("so try a fresh one.")
+        assert str(result).endswith("does not have access to this request.")
 
 
 class TestConsentDenied:
@@ -238,6 +341,46 @@ class TestUnreachableServer:
             "The server failed to complete the dictionary search (HTTP 500) and "
             "may be temporarily unavailable. Try again shortly. The server said: "
             "Internal Server Error"
+        )
+
+    def test_503_backend_not_configured_names_a_configuration_error(self):
+        result = translate_transport_error(
+            TransportBackendNotConfiguredError(
+                503,
+                _error_body(
+                    "backend_not_configured",
+                    "HPDS backend 'open' is not configured in this deployment",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureServerError
+        assert str(result) == (
+            "The PIC-SURE server is not configured to run the dictionary search "
+            "(HTTP 503, backend_not_configured). This is a server configuration "
+            "error, not a temporary outage, so trying again will not help; report "
+            "it to the administrators of this PIC-SURE deployment. The server "
+            "said: HPDS backend 'open' is not configured in this deployment"
+        )
+
+    def test_503_service_unavailable_says_another_request_is_running(self):
+        result = translate_transport_error(
+            TransportServiceBusyError(
+                503,
+                _error_body(
+                    "service_unavailable",
+                    "Another request for this query is still in progress. Try "
+                    "again shortly.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureServerError
+        assert str(result) == (
+            "The server was still busy with another request for the dictionary "
+            "search (HTTP 503, service_unavailable). Try again shortly. The server "
+            "said: Another request for this query is still in progress. Try again "
+            "shortly."
         )
 
 
@@ -624,7 +767,7 @@ class TestJsonRefusalBody:
         )
         assert type(result) is PicSureAuthorizationError
         assert str(result).startswith(
-            "PIC-SURE refused the dictionary search (HTTP 403, forbidden): "
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). "
         )
         assert str(result).endswith(" The server said: Not yours.")
 

@@ -22,9 +22,11 @@ from picsure._services.query_run import (
 )
 from picsure._transport.client import PicSureClient
 from picsure._transport.errors import (
+    TransportBackendNotConfiguredError,
     TransportConsentLookupError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
 )
 from picsure.errors import (
     PicSureAuthenticationError,
@@ -1220,6 +1222,158 @@ class TestResultNotReady:
         assert "never reported the result available" not in message
         assert result.call_count == 1
         assert not target.exists()
+
+
+def _service_busy() -> httpx.Response:
+    return httpx.Response(
+        503,
+        json={
+            "errorType": "service_unavailable",
+            "message": "Another request for this query is still in progress. Try "
+            "again shortly.",
+            "requestId": "req-2",
+        },
+    )
+
+
+def _backend_not_configured() -> httpx.Response:
+    return httpx.Response(
+        503,
+        json={
+            "errorType": "backend_not_configured",
+            "message": "HPDS backend 'auth' is not configured in this deployment",
+            "requestId": "req-3",
+        },
+    )
+
+
+class TestServiceUnavailable:
+    """A busy download is waited out; an unconfigured backend fails at once."""
+
+    @staticmethod
+    def _run(client: PicSureClient, target: Path) -> None:
+        run_async_query_to_file(
+            client, "auth", _simple_body(), target, operation="the query"
+        )
+
+    @respx.mock
+    def test_download_503_service_unavailable_waits_then_downloads(self, tmp_path):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        status = respx.get(STATUS_URL).mock(return_value=_status("AVAILABLE"))
+        result = respx.get(RESULT_URL).mock(
+            side_effect=[
+                _service_busy(),
+                _service_busy(),
+                httpx.Response(200, content=b"x"),
+            ]
+        )
+        target = tmp_path / "out.csv"
+
+        with patch(SLEEP) as sleep_mock:
+            self._run(_make_client(), target)
+
+        assert target.read_bytes() == b"x"
+        assert result.call_count == 3
+        assert status.call_count == 3
+        assert [call.args[0] for call in sleep_mock.call_args_list] == [1.0, 2.0]
+        assert not (tmp_path / "out.csv.part").exists()
+
+    @respx.mock
+    def test_download_503_service_unavailable_until_budget_raises_server_error(
+        self, tmp_path, clock
+    ):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        respx.get(STATUS_URL).mock(return_value=_status("AVAILABLE"))
+        result = respx.get(RESULT_URL).mock(return_value=_service_busy())
+        client = PicSureClient(base_url=BASE_URL, token=TOKEN, timeout=5.0)
+        target = tmp_path / "out.csv"
+
+        with pytest.raises(PicSureServerError) as info:
+            self._run(client, target)
+
+        message = str(info.value)
+        assert isinstance(info.value.__cause__, TransportServiceBusyError)
+        assert QUERY_ID in message
+        assert "5 seconds" in message
+        assert "still busy with another request" in message
+        assert "still in progress" in message
+        assert clock.sleeps == [1.0, 2.0, 2.0]
+        assert result.call_count == 4
+        assert not target.exists()
+
+    @respx.mock
+    def test_download_503_backend_not_configured_fails_at_once(self, tmp_path):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        status = respx.get(STATUS_URL).mock(return_value=_status("AVAILABLE"))
+        result = respx.get(RESULT_URL).mock(return_value=_backend_not_configured())
+        target = tmp_path / "out.csv"
+
+        with patch(SLEEP) as sleep_mock, pytest.raises(PicSureServerError) as info:
+            self._run(_make_client(), target)
+
+        message = str(info.value)
+        assert isinstance(info.value.__cause__, TransportBackendNotConfiguredError)
+        assert "the query download" in message
+        assert "server configuration error" in message
+        assert "is not configured in this deployment" in message
+        assert status.call_count == 1
+        assert result.call_count == 1
+        assert sleep_mock.call_count == 0
+        assert not target.exists()
+
+    @respx.mock
+    def test_status_503_backend_not_configured_fails_at_once(self, tmp_path):
+        respx.post(SUBMIT_URL).mock(return_value=_submit_ok())
+        status = respx.get(STATUS_URL).mock(return_value=_backend_not_configured())
+        result = respx.get(RESULT_URL).mock(
+            return_value=httpx.Response(200, content=b"x")
+        )
+
+        with patch(SLEEP) as sleep_mock, pytest.raises(PicSureServerError) as info:
+            self._run(_make_client(), tmp_path / "out.csv")
+
+        assert "the query status check" in str(info.value)
+        assert "server configuration error" in str(info.value)
+        assert status.call_count == 1
+        assert result.call_count == 0
+        assert sleep_mock.call_count == 0
+
+    @respx.mock
+    def test_submit_503_backend_not_configured_fails_at_once(self, tmp_path):
+        submit = respx.post(SUBMIT_URL).mock(return_value=_backend_not_configured())
+        status = respx.get(STATUS_URL).mock(return_value=_status("AVAILABLE"))
+
+        with patch(SLEEP) as sleep_mock, pytest.raises(PicSureServerError) as info:
+            self._run(_make_client(), tmp_path / "out.csv")
+
+        assert "the query submit" in str(info.value)
+        assert "server configuration error" in str(info.value)
+        assert submit.call_count == 1
+        assert status.call_count == 0
+        assert sleep_mock.call_count == 0
+
+    @respx.mock
+    def test_status_503_service_unavailable_is_polled_again(self, tmp_path):
+        _mock_async_result(b"x")
+        respx.get(STATUS_URL).mock(side_effect=[_service_busy(), _status("AVAILABLE")])
+        target = tmp_path / "out.csv"
+
+        with patch(SLEEP) as sleep_mock:
+            self._run(_make_client(), target)
+
+        assert [call.args[0] for call in sleep_mock.call_args_list] == [1.0]
+        assert target.read_bytes() == b"x"
+
+    @respx.mock
+    def test_variant_count_503_backend_not_configured_names_the_configuration(
+        self,
+    ):
+        respx.post(QUERY_URL).mock(return_value=_backend_not_configured())
+
+        with pytest.raises(PicSureServerError) as info:
+            run_query(_make_client(), _genomic_query(), "variant_count", backend="auth")
+
+        assert "server configuration error" in str(info.value)
 
 
 class TestRunQueryParticipant:

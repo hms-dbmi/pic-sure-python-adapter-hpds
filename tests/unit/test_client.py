@@ -23,6 +23,7 @@ from picsure._transport.client import (
 )
 from picsure._transport.errors import (
     TransportAuthenticationError,
+    TransportBackendNotConfiguredError,
     TransportConnectionError,
     TransportConsentDeniedError,
     TransportConsentLookupError,
@@ -31,6 +32,7 @@ from picsure._transport.errors import (
     TransportRateLimitError,
     TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
     TransportValidationError,
 )
@@ -545,6 +547,85 @@ class TestPicSureClient4xxMapping:
             PicSureClient(base_url=BASE_URL, token=TOKEN).post_json("/result", body={})
 
         assert exc_info.value.status_code == 500
+
+
+class TestPicSureClient503Types:
+    """A 503 is refined by its errorType and stays a server error."""
+
+    @respx.mock
+    def test_503_service_unavailable_maps_to_busy_error_and_is_resent_once(self):
+        route = respx.get(f"{BASE_URL}/busy").mock(
+            return_value=httpx.Response(
+                503,
+                json={
+                    "errorType": "service_unavailable",
+                    "message": "Another request for this query is still in "
+                    "progress. Try again shortly.",
+                },
+            )
+        )
+
+        with pytest.raises(TransportServiceBusyError) as exc_info:
+            PicSureClient(base_url=BASE_URL, token=TOKEN).get_json("/busy")
+
+        assert isinstance(exc_info.value, TransportServerError)
+        assert exc_info.value.status_code == 503
+        assert route.call_count == 2
+
+    @respx.mock
+    def test_503_backend_not_configured_is_not_resent(self):
+        route = respx.get(f"{BASE_URL}/unconfigured").mock(
+            return_value=httpx.Response(
+                503,
+                json={
+                    "errorType": "backend_not_configured",
+                    "message": "HPDS backend 'open' is not configured in this "
+                    "deployment",
+                },
+            )
+        )
+
+        with pytest.raises(TransportBackendNotConfiguredError) as exc_info:
+            PicSureClient(base_url=BASE_URL, token=TOKEN).get_json("/unconfigured")
+
+        assert isinstance(exc_info.value, TransportServerError)
+        assert route.call_count == 1
+
+    @respx.mock
+    def test_503_backend_not_configured_maps_the_same_on_a_streamed_download(
+        self, tmp_path
+    ):
+        respx.get(f"{BASE_URL}/result").mock(
+            return_value=httpx.Response(
+                503, json={"errorType": "backend_not_configured", "message": "no"}
+            )
+        )
+
+        with pytest.raises(TransportBackendNotConfiguredError):
+            PicSureClient(base_url=BASE_URL, token=TOKEN).get_raw_to_file(
+                "/result", tmp_path / "out.csv", resend_after_send=False
+            )
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            pytest.param(
+                500, {"errorType": "service_unavailable", "message": "x"}, id="500"
+            ),
+            pytest.param(503, {"message": "x"}, id="no-error-type"),
+            pytest.param(503, {"errorType": "maintenance"}, id="other-error-type"),
+        ],
+    )
+    def test_other_5xx_bodies_stay_plain_server_errors(self, status, body):
+        respx.post(f"{BASE_URL}/result").mock(
+            return_value=httpx.Response(status, json=body)
+        )
+
+        with pytest.raises(TransportServerError) as exc_info:
+            PicSureClient(base_url=BASE_URL, token=TOKEN).post_json("/result", body={})
+
+        assert type(exc_info.value) is TransportServerError
 
 
 class TestPicSureClientRetryScoping:
