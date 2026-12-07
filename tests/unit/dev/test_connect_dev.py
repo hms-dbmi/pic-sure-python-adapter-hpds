@@ -48,7 +48,7 @@ def _mock_platform_endpoints():
         )
     )
     respx.get(f"{CUSTOM_URL}/psama/user/me/consents").mock(
-        return_value=httpx.Response(200, json={"consents": {}})
+        return_value=httpx.Response(200, json={"consents": []})
     )
 
 

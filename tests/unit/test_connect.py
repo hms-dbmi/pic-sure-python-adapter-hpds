@@ -19,7 +19,7 @@ from picsure._services.connect import (
     _format_expiry,
     connect,
 )
-from picsure._services.consents import _CONSENTS_KEY, _CONSENTS_PATH
+from picsure._services.consents import _CONSENTS_PATH
 from picsure._transport.client import (
     DATA_TIMEOUT_SECONDS,
     VALIDATION_TIMEOUT_SECONDS,
@@ -94,7 +94,7 @@ USER_RECORD = {
     "acceptedTOS": True,
 }
 
-_CONSENT_PAYLOAD = {"consents": {_CONSENTS_KEY: ["phs000007.c1", "phs001013.c1"]}}
+_CONSENT_PAYLOAD = {"consents": ["phs000007.c1", "phs001013.c1"]}
 
 
 def _mock_validation(
@@ -137,7 +137,7 @@ def _mock_connect(base_url: str = BASE_URL, **kwargs: object) -> respx.Route:
     the second.
     """
     route = _mock_validation(base_url, **kwargs)
-    _mock_consents(base_url, payload={"consents": {}})
+    _mock_consents(base_url, payload={"consents": []})
     return route
 
 
@@ -664,7 +664,7 @@ class TestConnectConsentDetection:
     @respx.mock
     def test_empty_consent_record_warns_naming_the_argument(self, capsys):
         _mock_validation()
-        _mock_consents(payload={"consents": {}})
+        _mock_consents(payload={"consents": []})
 
         session = connect(platform=BASE_URL, token=TOKEN)
 
@@ -688,7 +688,7 @@ class TestConnectConsentDetection:
     @respx.mock
     def test_warning_also_names_the_genomic_argument(self, capsys):
         _mock_validation()
-        _mock_consents(payload={"consents": {}})
+        _mock_consents(payload={"consents": []})
 
         connect(platform=BASE_URL, token=TOKEN)
 
@@ -697,7 +697,7 @@ class TestConnectConsentDetection:
     @respx.mock
     def test_no_genomic_hint_once_genomic_is_enabled(self, capsys):
         _mock_validation()
-        _mock_consents(payload={"consents": {}})
+        _mock_consents(payload={"consents": []})
 
         connect(platform=BASE_URL, token=TOKEN, supports_genomic=True)
 
@@ -738,7 +738,7 @@ class TestConnectConsentDetection:
         from picsure._transport.platforms import Platform
 
         _mock_validation(Platform.BDC_DEV_AUTHORIZED.url)
-        _mock_consents(Platform.BDC_DEV_AUTHORIZED.url, payload={"consents": {}})
+        _mock_consents(Platform.BDC_DEV_AUTHORIZED.url, payload={"consents": []})
 
         session = connect(platform=Platform.BDC_DEV_AUTHORIZED, token=TOKEN)
 
@@ -1023,7 +1023,7 @@ class TestConnectAcceptsSecretToken:
     def test_a_secret_token_connects_and_is_sent_as_the_bearer(self):
         _mock_validation()
         route = respx.get(f"{BASE_URL}{_CONSENTS_PATH}").mock(
-            return_value=httpx.Response(200, json={"consents": {}})
+            return_value=httpx.Response(200, json={"consents": []})
         )
         session = connect(
             platform=BASE_URL, token=SecretToken(TOKEN), include_consents=True
@@ -1114,7 +1114,7 @@ class TestConsentProbeFailureIsReported:
     @respx.mock
     def test_genuine_empty_list_says_the_deployment_reports_no_consents(self, capsys):
         _mock_validation()
-        _mock_consents(payload={"consents": {}})
+        _mock_consents(payload={"consents": []})
 
         connect(platform=BASE_URL, token=TOKEN)
 
@@ -1253,7 +1253,7 @@ class TestUserFacingMessagesHaveNoEmDashes:
     @respx.mock
     def test_unscoped_warning(self, capsys):
         _mock_validation()
-        _mock_consents(payload={"consents": {}})
+        _mock_consents(payload={"consents": []})
 
         connect(platform=BASE_URL, token=TOKEN)
 

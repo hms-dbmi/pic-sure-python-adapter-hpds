@@ -23,7 +23,7 @@ def _make_client() -> PicSureClient:
 
 
 def _wrap_consents(consents: object) -> dict:
-    """Shape the PSAMA UserConsents entity around a consents map."""
+    """Shape the PSAMA consents response around a consents list."""
     return {
         "uuid": "8f14e45f-ceea-467a-a3cd-9f1ee0e5f0a1",
         "userId": "3c59dc04-8e88-450b-a0f2-3a1e1f1b1c2d",
@@ -57,29 +57,11 @@ class TestFetchConsents:
         respx.get(CONSENTS_URL).mock(
             return_value=httpx.Response(
                 200,
-                json=_wrap_consents(
-                    {"\\_consents\\": ["phs000007.c1", "phs000179.c1", "phs001013.c1"]}
-                ),
+                json=_wrap_consents(["phs000007.c1", "phs000179.c1", "phs001013.c1"]),
             )
         )
         consents = fetch_consents(_make_client())
         assert consents == ["phs000007.c1", "phs000179.c1", "phs001013.c1"]
-
-    @respx.mock
-    def test_ignores_harmonized_and_topmed_keys(self):
-        respx.get(CONSENTS_URL).mock(
-            return_value=httpx.Response(
-                200,
-                json=_wrap_consents(
-                    {
-                        "\\_harmonized_consent\\": ["other.c1"],
-                        "\\_consents\\": ["phs000007.c1"],
-                        "\\_topmed_consents\\": ["tm.c1"],
-                    }
-                ),
-            )
-        )
-        assert fetch_consents(_make_client()) == ["phs000007.c1"]
 
     @respx.mock
     def test_missing_consents_object_returns_empty(self):
@@ -88,34 +70,22 @@ class TestFetchConsents:
 
     @respx.mock
     def test_null_consents_returns_empty(self):
-        """A user with no consent row gets a null consents map, not an error."""
         respx.get(CONSENTS_URL).mock(
             return_value=httpx.Response(200, json=_wrap_consents(None))
         )
         assert fetch_consents(_make_client()) == []
 
     @respx.mock
-    def test_empty_consents_object_returns_empty(self):
+    def test_empty_consents_returns_empty(self):
         respx.get(CONSENTS_URL).mock(
-            return_value=httpx.Response(200, json=_wrap_consents({}))
-        )
-        assert fetch_consents(_make_client()) == []
-
-    @respx.mock
-    def test_missing_consents_key_returns_empty(self):
-        respx.get(CONSENTS_URL).mock(
-            return_value=httpx.Response(
-                200, json=_wrap_consents({"\\_harmonized_consent\\": ["other.c1"]})
-            )
+            return_value=httpx.Response(200, json=_wrap_consents([]))
         )
         assert fetch_consents(_make_client()) == []
 
     @respx.mock
     def test_non_list_consents_returns_empty(self):
         respx.get(CONSENTS_URL).mock(
-            return_value=httpx.Response(
-                200, json=_wrap_consents({"\\_consents\\": "not-a-list"})
-            )
+            return_value=httpx.Response(200, json=_wrap_consents("not-a-list"))
         )
         assert fetch_consents(_make_client()) == []
 
