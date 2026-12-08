@@ -64,7 +64,7 @@ class TestFetchConsents:
         assert consents == ["phs000007.c1", "phs000179.c1", "phs001013.c1"]
 
     @respx.mock
-    def test_missing_consents_object_returns_empty(self):
+    def test_missing_consents_field_returns_empty(self):
         respx.get(CONSENTS_URL).mock(return_value=httpx.Response(200, json={}))
         assert fetch_consents(_make_client()) == []
 
@@ -83,11 +83,23 @@ class TestFetchConsents:
         assert fetch_consents(_make_client()) == []
 
     @respx.mock
-    def test_non_list_consents_returns_empty(self):
+    def test_old_consents_map_raises(self):
+        """A PSAMA from before the harmonization release sends a map of groups."""
+        respx.get(CONSENTS_URL).mock(
+            return_value=httpx.Response(
+                200, json=_wrap_consents({"\\_consents\\": ["phs000007.c1"]})
+            )
+        )
+        with pytest.raises(PicSureConnectionError, match="not a list"):
+            fetch_consents(_make_client())
+
+    @respx.mock
+    def test_non_list_consents_raises(self):
         respx.get(CONSENTS_URL).mock(
             return_value=httpx.Response(200, json=_wrap_consents("not-a-list"))
         )
-        assert fetch_consents(_make_client()) == []
+        with pytest.raises(PicSureConnectionError, match="not a list"):
+            fetch_consents(_make_client())
 
     @respx.mock
     def test_server_error_raises_connection_error(self):
