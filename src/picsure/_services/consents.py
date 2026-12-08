@@ -6,29 +6,25 @@ from picsure._transport.errors import TransportError
 from picsure.errors import PicSureConnectionError, PicSureQueryError
 
 _CONSENTS_PATH = "/psama/user/me/consents"
-_CONSENTS_KEY = "\\_consents\\"
-
 _CONSENTS_OPERATION = "the PSAMA consent lookup"
 
 
 def fetch_consents(client: PicSureClient) -> list[str]:
     """Fetch the user's consent list from PSAMA.
 
-    The consents endpoint returns the user's ``UserConsents`` record,
-    whose ``consents`` field maps category keys to identifier lists.
-    ``consents["\\\\_consents\\\\"]`` holds the study-consent identifiers
-    the user is authorized for, which is what dictionary-api calls
-    require on authorized deployments.
+    The consents endpoint returns the user's consents record, whose
+    ``consents`` field lists the study-consent identifiers the user is
+    authorized for, which is what dictionary-api calls require on
+    authorized deployments.
 
-    A user with no consent record yields an empty ``consents`` map, so
-    an empty list here means "no authorized studies", not a failure.
+    An empty list here means "no authorized studies", not a failure.
 
     Args:
         client: Authenticated HTTP client.
 
     Returns:
         The list of consent identifiers (e.g. ``["phs000007.c1", ...]``).
-        Empty list if the record or the consents key is missing.
+        Empty list if the consents field is missing or not a list.
 
     Raises:
         PicSureAuthenticationError: If the token is rejected (HTTP 401).
@@ -61,11 +57,7 @@ def fetch_consents(client: PicSureClient) -> list[str]:
             f"said: {exc}"
         ) from exc
 
-    consents_map = response.get("consents")
-    if not isinstance(consents_map, dict):
-        return []
-
-    consents = consents_map.get(_CONSENTS_KEY, [])
+    consents = response.get("consents")
     if not isinstance(consents, list):
         return []
     return [str(c) for c in consents]
