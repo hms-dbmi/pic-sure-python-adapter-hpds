@@ -1349,8 +1349,8 @@ class TestSelectIncludesFilterConcepts:
         run_query(_make_client(), query, "participant", backend="auth")
 
         select = _request_bodies(submit)[0]["query"]["select"]
-        assert tuple(select[-len(GLOBAL_VARIABLES) :]) == GLOBAL_VARIABLES
-        return select[: -len(GLOBAL_VARIABLES)]
+        assert tuple(select[: len(GLOBAL_VARIABLES)]) == GLOBAL_VARIABLES
+        return select[len(GLOBAL_VARIABLES) :]
 
     @respx.mock
     def test_bare_clause_group_selects_all_filter_concepts(self):
@@ -1726,7 +1726,7 @@ class TestBuildQueryBodyGenomic:
         gf = buildGenomicFilter("Gene_with_variant", values=["BRCA1"])
         q = buildQuery(genomicFilters=gf, includeConcepts=["\\bmi\\"])
         body = build_query_body(q, "DATAFRAME")
-        assert body["query"]["select"] == ["\\bmi\\", *GLOBAL_VARIABLES]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\bmi\\"]
 
 
 class TestBuildQueryBodyGlobalVariables:
@@ -1735,24 +1735,19 @@ class TestBuildQueryBodyGlobalVariables:
     @pytest.mark.parametrize(
         "result_type", ["DATAFRAME", "DATAFRAME_TIMESERIES", "DATAFRAME_PFB"]
     )
-    def test_participant_level_results_select_them_last(self, result_type):
+    def test_participant_level_results_select_them_first(self, result_type):
         body = build_query_body(_simple_clause(), result_type)
-        assert body["query"]["select"] == ["\\phs1\\sex\\", *GLOBAL_VARIABLES]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\phs1\\sex\\"]
 
     @pytest.mark.parametrize("result_type", ["COUNT", "CROSS_COUNT"])
     def test_counts_do_not_select_them(self, result_type):
         body = build_query_body(_simple_clause(), result_type)
         assert body["query"]["select"] == ["\\phs1\\sex\\"]
 
-    def test_a_global_variable_the_query_selects_keeps_its_position(self):
-        q = Query(includeConcepts=("\\_source_subject_id\\", "\\bmi\\"))
+    def test_a_global_variable_the_query_selects_is_not_repeated(self):
+        q = Query(includeConcepts=("\\bmi\\", "\\_source_subject_id\\"))
         body = build_query_body(q, "DATAFRAME")
-        assert body["query"]["select"] == [
-            "\\_source_subject_id\\",
-            "\\bmi\\",
-            "\\_consents\\",
-            "\\_source_sample_id\\",
-        ]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\bmi\\"]
 
 
 class TestVariantResultParsing:

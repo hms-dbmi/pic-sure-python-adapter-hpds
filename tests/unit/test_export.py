@@ -111,7 +111,7 @@ class TestExportPFBHappyPath:
         assert body["query"]["expectedResultType"] == "DATAFRAME_PFB"
         # The filter variable is returned as a PFB column without being
         # repeated in includeConcepts.
-        assert body["query"]["select"] == ["\\phs1\\sex\\", *GLOBAL_VARIABLES]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\phs1\\sex\\"]
 
 
 class TestExportPFBBackoff:
