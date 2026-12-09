@@ -16,7 +16,9 @@ from picsure._models.query_type import QueryType
 from picsure._models.session import Session
 from picsure._services._hpds_paths import query_prefix
 from picsure._services.query_run import (
+    GLOBAL_VARIABLES,
     _resolve_query_type,
+    build_query_body,
     run_async_query_to_file,
     run_query,
 )
@@ -1346,7 +1348,9 @@ class TestSelectIncludesFilterConcepts:
         submit, _, _ = _mock_async_result(b"1")
         run_query(_make_client(), query, "participant", backend="auth")
 
-        return _request_bodies(submit)[0]["query"]["select"]
+        select = _request_bodies(submit)[0]["query"]["select"]
+        assert tuple(select[: len(GLOBAL_VARIABLES)]) == GLOBAL_VARIABLES
+        return select[len(GLOBAL_VARIABLES) :]
 
     @respx.mock
     def test_bare_clause_group_selects_all_filter_concepts(self):
@@ -1722,7 +1726,28 @@ class TestBuildQueryBodyGenomic:
         gf = buildGenomicFilter("Gene_with_variant", values=["BRCA1"])
         q = buildQuery(genomicFilters=gf, includeConcepts=["\\bmi\\"])
         body = build_query_body(q, "DATAFRAME")
-        assert body["query"]["select"] == ["\\bmi\\"]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\bmi\\"]
+
+
+class TestBuildQueryBodyGlobalVariables:
+    """Participant-level results carry the global variables, as UI exports do."""
+
+    @pytest.mark.parametrize(
+        "result_type", ["DATAFRAME", "DATAFRAME_TIMESERIES", "DATAFRAME_PFB"]
+    )
+    def test_participant_level_results_select_them_first(self, result_type):
+        body = build_query_body(_simple_clause(), result_type)
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\phs1\\sex\\"]
+
+    @pytest.mark.parametrize("result_type", ["COUNT", "CROSS_COUNT"])
+    def test_counts_do_not_select_them(self, result_type):
+        body = build_query_body(_simple_clause(), result_type)
+        assert body["query"]["select"] == ["\\phs1\\sex\\"]
+
+    def test_a_global_variable_the_query_selects_is_not_repeated(self):
+        q = Query(includeConcepts=("\\bmi\\", "\\_source_subject_id\\"))
+        body = build_query_body(q, "DATAFRAME")
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\bmi\\"]
 
 
 class TestVariantResultParsing:
