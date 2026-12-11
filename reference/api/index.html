@@ -1147,6 +1147,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#picsure.Query.__post_init__" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        __post_init__
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#querytype" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2855,6 +2866,17 @@
   
     <nav class="md-nav" aria-label="Query">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#picsure.Query.__post_init__" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        __post_init__
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#querytype" class="md-nav__link">
@@ -5159,7 +5181,8 @@ group = buildClauseGroup(
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">genomicFilters</span><span class="p">:</span> <span class="n">GenomicFilter</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">|</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">GenomicFilter</span><span class="p">]</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Query</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">sample</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Query</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5254,6 +5277,29 @@ filter.</p>
                   <code>None</code>
             </td>
           </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>sample</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>True</code> to ask the server for a small sample of the
+export, at least 100 participants by default. A cohort at or
+below that size comes back whole. Only the dataframe result
+types take it: <code>runQuery</code> with <code>"participant"</code> or
+<code>"timestamp"</code>, and <code>exportAsPFB</code>. The server refuses a
+sample query on any other type, which surfaces as
+<code>PicSureValidationError</code>. A sample may not represent the
+whole dataset, and its cells can be empty.</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
+            </td>
+          </tr>
       </tbody>
     </table>
 
@@ -5318,7 +5364,9 @@ filter.</p>
               <div class="doc-md-description">
                 <p>If <code>phenotypicFilter</code> is not a Clause /
 ClauseGroup / None, if <code>genomicFilters</code> contains a non-filter,
-or if all arguments are empty.</p>
+if <code>sample</code> is not a bool (checked by :class:<code>Query</code>
+itself), or if <code>phenotypicFilter</code>, <code>includeConcepts</code> and
+<code>genomicFilters</code> are all empty.</p>
               </div>
             </td>
           </tr>
@@ -5540,7 +5588,8 @@ high_impact = buildGenomicFilter(
 along with all of its children. If a parent <code>ClauseGroup</code> is
 emptied by removals, the parent is dropped too.</p>
 <p>When <code>query</code> is a :class:<code>Query</code>, the edit applies to its
-<code>phenotypicFilter</code> tree and the <code>includeConcepts</code> are preserved.</p>
+<code>phenotypicFilter</code> tree, and its <code>includeConcepts</code>,
+<code>genomicFilters</code> and <code>sample</code> are preserved.</p>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
@@ -5594,7 +5643,8 @@ include-only Query (no filter to edit).</p>
 <p>Each structurally-equal occurrence of <code>target</code> is replaced by
 <code>replacement</code>. Matching is structural (frozen-dataclass equality).</p>
 <p>When <code>query</code> is a :class:<code>Query</code>, the edit applies to its
-<code>phenotypicFilter</code> tree and the <code>includeConcepts</code> are preserved.</p>
+<code>phenotypicFilter</code> tree, and its <code>includeConcepts</code>,
+<code>genomicFilters</code> and <code>sample</code> are preserved.</p>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
@@ -6126,7 +6176,8 @@ pointing at this class rather than at the argument the caller passed.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">phenotypicFilter</span><span class="p">:</span> <span class="n">Clause</span> <span class="o">|</span> <span class="n">ClauseGroup</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">includeConcepts</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(),</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">genomicFilters</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">GenomicFilter</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(),</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">sample</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -6143,6 +6194,37 @@ filtered variables as output columns and no others."</p>
 as output columns automatically; <code>includeConcepts</code> names <em>additional</em>
 columns beyond those. <code>genomicFilters</code> is a flat, conjunctive list of
 :class:<code>GenomicFilter</code> records applied alongside the phenotypic filter.</p>
+<p><code>sample</code> asks the server for a small sample of the export, at least
+100 participants by default. A cohort at or below that size comes back
+whole. It applies to the dataframe result types only
+(<code>"participant"</code>, <code>"timestamp"</code> and the PFB export), and the server
+refuses it on every other type. A sample may not represent the whole
+dataset, and its cells can be empty.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="PicSureValidationError (picsure.errors.PicSureValidationError)" href="#picsure.PicSureValidationError">PicSureValidationError</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <code>sample</code> is not a bool. Only <code>True</code>
+is sent to the server, so any other value would otherwise run
+a full export without saying so.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
 
 
 
@@ -6164,6 +6246,52 @@ columns beyond those. <code>genomicFilters</code> is a flat, conjunctive list of
 
 
 
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="picsure.Query.__post_init__" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">__post_init__</span>
+
+
+<a href="#picsure.Query.__post_init__" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">__post_init__</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Refuse a <code>sample</code> that is not a bool.</p>
+<p><code>buildQuery</code> relies on this check instead of repeating it, so a
+<code>Query</code> built directly and one built through <code>buildQuery</code> fail
+the same way.</p>
+
+
+<p><span class="doc-section-title">Raises:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="PicSureValidationError (picsure.errors.PicSureValidationError)" href="#picsure.PicSureValidationError">PicSureValidationError</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>If <code>sample</code> is not a bool.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
 
 
 
@@ -8874,7 +9002,32 @@ count = session.runQueryByID(
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A Query (when the saved query selects output concepts) or a bare</p>
+                <p>A Query (when the saved query selects output concepts, has</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="Query
+
+
+  
+      dataclass
+   (picsure._models.query.Query)" href="#picsure.Query">Query</a> | <a class="autorefs autorefs-internal" title="Clause
+
+
+  
+      dataclass
+   (picsure._models.clause.Clause)" href="#picsure.Clause">Clause</a> | <a class="autorefs autorefs-internal" title="ClauseGroup
+
+
+  
+      dataclass
+   (picsure._models.clause_group.ClauseGroup)" href="#picsure.ClauseGroup">ClauseGroup</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>genomic filters, or was saved as a sample) or a bare</p>
               </div>
             </td>
           </tr>
@@ -9046,7 +9199,9 @@ fetch results.</p>
 <p>The adapter does not decide which queries may be saved. The
 server does, and when it refuses one the call raises
 <code>PicSureValidationError</code> quoting the server's message, and
-nothing is saved.</p>
+nothing is saved. A query built with <code>sample=True</code> is taken
+only as <code>"participant"</code>, <code>"timestamp"</code> or <code>"pfb"</code>, and only
+while the server has sample datasets switched on.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -9185,6 +9340,9 @@ query (HTTP 400).</p>
 <p>qid = session.saveQueryByName(my_query, "Cohort 2026-Q2")
 qid = session.saveQueryByName(
 ...     my_query, "Cohort 2026-Q2", overwrite=True
+... )
+qid = session.saveQueryByName(
+...     sample_query, "Cohort preview", type="participant"
 ... )
 later = session.loadQueryByID(qid)</p>
 </blockquote>
