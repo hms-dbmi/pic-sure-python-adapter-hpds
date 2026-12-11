@@ -137,13 +137,32 @@ df = session.runQueryByID(qid, type="participant")
 ```
 
 Without a `type`, `runQueryByID` runs the query as the type it was
-saved as. `saveQueryByName` saves queries as counts, so name the type
-you want for those. A dataset saved for export in the PIC-SURE UI comes
-back as participant (or timestamp) rows with just its ID:
+saved as. `saveQueryByName` saves a query as a count unless you pass it
+a `type`, so name the type you want for those. A dataset saved for export
+in the PIC-SURE UI comes back as participant (or timestamp) rows with just
+its ID:
 
 ```python
 df = session.runQueryByID("22222222-3333-4444-5555-666666666666")
 ```
+
+To save a query as another result type, pass `type` to `saveQueryByName`.
+It takes every type `runQuery` takes, and `"pfb"` for a PFB export:
+
+```python
+qid = session.saveQueryByName(my_query, "Cohort rows", type="participant")
+qid = session.saveQueryByName(my_query, "Cohort PFB", type="pfb")
+```
+
+Saving submits the query to the server, so a `"participant"`,
+`"timestamp"` or `"pfb"` save starts that export on the server.
+`saveQueryByName` returns as soon as the name is stored. It does not wait
+for the export and does not download it. Use `runQueryByID` or
+`exportAsPFB` for the data.
+
+The server decides whether a query can be saved as the type you chose.
+When it refuses, `saveQueryByName` raises `PicSureValidationError` with
+the server's message and saves nothing.
 
 By default, saving a second time with the same name raises
 `PicSureValidationError`. To repoint the existing record at a freshly

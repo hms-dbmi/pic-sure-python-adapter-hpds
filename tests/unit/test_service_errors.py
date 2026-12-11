@@ -5,6 +5,7 @@ researcher reads when a call fails, so they are pinned exactly rather
 than matched loosely.
 """
 
+import json
 import traceback
 
 import pytest
@@ -15,12 +16,15 @@ from picsure._services._errors import (
 )
 from picsure._transport.errors import (
     TransportAuthenticationError,
+    TransportBackendNotConfiguredError,
     TransportConnectionError,
     TransportConsentDeniedError,
     TransportConsentLookupError,
     TransportNotFoundError,
     TransportRateLimitError,
+    TransportResultNotReadyError,
     TransportServerError,
+    TransportServiceBusyError,
     TransportTLSError,
     TransportValidationError,
 )
@@ -64,6 +68,28 @@ class TestUnauthenticated:
             " The server said: Token is invalid or expired"
         )
 
+    def test_401_keeps_its_wording_whatever_reason_the_body_gives(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                401,
+                _error_body(
+                    "unauthorized",
+                    "Cannot find matched long term token, your token might have "
+                    "been refreshed.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthenticationError
+        assert str(result) == (
+            "Your PIC-SURE token was rejected on the dictionary search (HTTP 401, "
+            "unauthorized). The token is missing, malformed, or expired. This is "
+            "not a permissions problem and not a server outage. Copy a fresh token "
+            "from the PIC-SURE user interface and pass it as "
+            "picsure.connect(token=...). The server said: Cannot find matched long "
+            "term token, your token might have been refreshed."
+        )
+
     def test_401_message_does_not_blame_availability(self):
         result = translate_transport_error(
             TransportAuthenticationError(401, "unauthorized"),
@@ -87,7 +113,7 @@ class TestUnauthenticated:
 
 
 class TestUnauthorized:
-    """403: the token is fine, the permission is not."""
+    """403: the server's reason picks the explanation."""
 
     def test_403_raises_authorization_error(self):
         result = translate_transport_error(
@@ -96,18 +122,99 @@ class TestUnauthorized:
         )
         assert type(result) is PicSureAuthorizationError
 
-    def test_403_message_names_the_permission_not_the_token(self):
+    def test_403_without_a_recognised_reason_says_the_account_lacks_access(self):
         result = translate_transport_error(
             TransportAuthenticationError(403, "Forbidden"),
             operation=OPERATION,
         )
         assert str(result) == (
-            "PIC-SURE refused the dictionary search (HTTP 403): this account is "
-            "not authorized for it. This is a permissions decision, not a server "
-            "outage. Check that the account holds the privilege or study approval "
-            "the request needs; if it should, the token may be stale or issued for "
-            "a different environment, so try a fresh one. The server said: Forbidden"
+            "PIC-SURE refused the dictionary search (HTTP 403). Your account does "
+            "not have access to this request. The server said: Forbidden"
         )
+
+    def test_403_access_rule_denial_says_the_account_lacks_access(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403, _error_body("forbidden", "User doesn't have enough privileges.")
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). Your "
+            "account does not have access to this request. The server said: "
+            "User doesn't have enough privileges."
+        )
+
+    def test_403_on_another_users_query_names_the_owner(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403,
+                _error_body(
+                    "forbidden", "Only the user who submitted this query can read it"
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). This "
+            "query was submitted by another user; only its owner can read it. The "
+            "server said: Only the user who submitted this query can read it"
+        )
+
+    def test_403_on_a_stale_long_term_token_asks_for_a_fresh_token(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                403,
+                _error_body(
+                    "forbidden",
+                    "Cannot find matched long term token, your token might have "
+                    "been refreshed.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result) == (
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). Your "
+            "token is no longer valid. Copy a fresh token from the PIC-SURE user "
+            "interface and pass it as picsure.connect(token=...). The server said: "
+            "Cannot find matched long term token, your token might have been "
+            "refreshed."
+        )
+
+    @pytest.mark.parametrize(
+        ("error_type", "message"),
+        [
+            pytest.param(
+                "bad_request",
+                "Only the user who submitted this query can read it",
+                id="owner-message-under-another-error-type",
+            ),
+            pytest.param(
+                None,
+                "Cannot find matched long term token, your token might have "
+                "been refreshed.",
+                id="stale-token-message-without-an-error-type",
+            ),
+            pytest.param(
+                "forbidden",
+                "Access denied: only the user who submitted this query can read it",
+                id="owner-wording-not-at-the-start",
+            ),
+        ],
+    )
+    def test_403_reason_that_does_not_match_exactly_falls_back_to_access_denied(
+        self, error_type, message
+    ):
+        result = translate_transport_error(
+            TransportAuthenticationError(403, _error_body(error_type, message)),
+            operation=OPERATION,
+        )
+        assert "Your account does not have access to this request." in str(result)
+        assert "only its owner" not in str(result)
+        assert "no longer valid" not in str(result)
 
     def test_403_message_does_not_blame_availability(self):
         result = translate_transport_error(
@@ -122,16 +229,14 @@ class TestUnauthorized:
             TransportAuthenticationError(403, "Forbidden"),
             operation=OPERATION,
         )
-        message = str(result)
-        assert "token is valid" not in message
-        assert "the token may be stale" in message
+        assert "token is valid" not in str(result)
 
     def test_403_with_an_empty_body_omits_the_server_quote(self):
         result = translate_transport_error(
             TransportAuthenticationError(403, ""), operation=OPERATION
         )
         assert "The server said" not in str(result)
-        assert str(result).endswith("so try a fresh one.")
+        assert str(result).endswith("does not have access to this request.")
 
 
 class TestConsentDenied:
@@ -238,6 +343,46 @@ class TestUnreachableServer:
             "Internal Server Error"
         )
 
+    def test_503_backend_not_configured_names_a_configuration_error(self):
+        result = translate_transport_error(
+            TransportBackendNotConfiguredError(
+                503,
+                _error_body(
+                    "backend_not_configured",
+                    "HPDS backend 'open' is not configured in this deployment",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureServerError
+        assert str(result) == (
+            "The PIC-SURE server is not configured to run the dictionary search "
+            "(HTTP 503, backend_not_configured). This is a server configuration "
+            "error, not a temporary outage, so trying again will not help; report "
+            "it to the administrators of this PIC-SURE deployment. The server "
+            "said: HPDS backend 'open' is not configured in this deployment"
+        )
+
+    def test_503_service_unavailable_says_another_request_is_running(self):
+        result = translate_transport_error(
+            TransportServiceBusyError(
+                503,
+                _error_body(
+                    "service_unavailable",
+                    "Another request for this query is still in progress. Try "
+                    "again shortly.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureServerError
+        assert str(result) == (
+            "The server was still busy with another request for the dictionary "
+            "search (HTTP 503, service_unavailable). Try again shortly. The server "
+            "said: Another request for this query is still in progress. Try again "
+            "shortly."
+        )
+
 
 class TestRemainingStatuses:
     def test_400_raises_validation_error(self):
@@ -276,6 +421,21 @@ class TestRemainingStatuses:
         )
         assert str(result) == (
             "Rate limited on the dictionary search. Please wait and try again."
+        )
+
+    def test_result_not_ready_raises_connection_error(self):
+        result = translate_transport_error(
+            TransportResultNotReadyError(
+                409, "{}", "result_not_ready", "The result is being prepared again"
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureConnectionError
+        assert str(result) == (
+            "The server did not have a result ready for the dictionary search "
+            "(HTTP 409). It is still being prepared, or is being run again after "
+            "a server restart or a change to your access. Try again shortly. The "
+            "server said: The result is being prepared again"
         )
 
     def test_unclassified_transport_error_falls_back_to_connection_error(self):
@@ -546,3 +706,375 @@ class TestTranslatorReturnsPublicErrors:
                 TransportAuthenticationError(status, "b"), operation=OPERATION
             )
             assert isinstance(result, PicSureAuthError)
+
+
+_REQUEST_ID = "0b9c4d0e-6f3a-4f5e-9d55-2f0d6c1c7a11"
+
+
+def _error_body(error_type: object, message: object) -> str:
+    """Render the error body a PIC-SURE service answers a refusal with."""
+    return json.dumps(
+        {"errorType": error_type, "message": message, "requestId": _REQUEST_ID}
+    )
+
+
+class TestJsonRefusalBody:
+    """A 4xx JSON body is quoted as its message, not as raw JSON."""
+
+    def test_the_request_id_stays_out_of_the_message(self):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("bad_request", "No.")),
+            operation=OPERATION,
+        )
+        assert _REQUEST_ID not in str(result)
+
+    def test_a_message_without_an_error_type_names_the_status_alone(self):
+        result = translate_transport_error(
+            TransportValidationError(422, json.dumps({"message": "Name is taken."})),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 422). The server "
+            "said: Name is taken."
+        )
+
+    def test_a_404_names_the_error_type_and_quotes_the_message(self):
+        result = translate_transport_error(
+            TransportNotFoundError(404, _error_body("not_found", "No such query.")),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureQueryError
+        assert str(result) == (
+            "The endpoint for the dictionary search returned HTTP 404, "
+            "not_found. The server said: No such query."
+        )
+
+    def test_a_401_names_the_error_type_and_quotes_the_message(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(
+                401, _error_body("unauthorized", "Token expired.")
+            ),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthenticationError
+        assert "(HTTP 401, unauthorized)" in str(result)
+        assert str(result).endswith(" The server said: Token expired.")
+
+    def test_a_403_names_the_error_type_and_quotes_the_message(self):
+        result = translate_transport_error(
+            TransportAuthenticationError(403, _error_body("forbidden", "Not yours.")),
+            operation=OPERATION,
+        )
+        assert type(result) is PicSureAuthorizationError
+        assert str(result).startswith(
+            "PIC-SURE refused the dictionary search (HTTP 403, forbidden). "
+        )
+        assert str(result).endswith(" The server said: Not yours.")
+
+    def test_a_message_longer_than_200_characters_is_quoted_whole(self):
+        long_message = "word " * 150
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("bad_request", long_message)),
+            operation=OPERATION,
+        )
+        assert str(result).endswith("The server said: " + long_message.strip())
+
+    def test_a_message_is_capped_at_1000_characters(self):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("bad_request", "x" * 5000)),
+            operation=OPERATION,
+        )
+        assert str(result).endswith("The server said: " + "x" * 1000)
+        assert "x" * 1001 not in str(result)
+
+    def test_a_token_in_the_message_is_redacted(self):
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXZhbHVl"
+        result = translate_transport_error(
+            TransportValidationError(
+                400, _error_body("bad_request", f"Bad header: Bearer {token}")
+            ),
+            operation=OPERATION,
+        )
+        assert token not in str(result)
+
+    def test_a_token_across_the_cap_is_redacted_whole(self):
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXZhbHVl"
+        lead = "x" * 990 + " "
+        escaped_token = "".join(f"\\u{ord(c):04x}" for c in token)
+        body = '{"errorType":"bad_request","message":"' + lead + escaped_token + '"}'
+        exc = TransportValidationError(400, body)
+        assert json.loads(exc.body)["message"] == lead + token
+
+        message = str(translate_transport_error(exc, operation=OPERATION))
+
+        quoted = message.split("The server said: ", 1)[1]
+        assert len(quoted) == 1000
+        assert quoted == (lead + "<redacted token>")[:1000]
+        assert token[:10] not in message
+
+    def test_control_characters_and_whitespace_runs_become_single_spaces(self):
+        result = translate_transport_error(
+            TransportValidationError(
+                400,
+                _error_body(
+                    "bad\n\x1b[31mrequest\x07",
+                    "First line.\r\n\tSecond\x1b[2J line.\x07\x00\x7f   End.",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, bad [31mrequest). "
+            "The server said: First line. Second [2J line. End."
+        )
+
+    def test_a_message_of_only_control_characters_keeps_the_raw_body(self):
+        body = json.dumps({"message": "\x1b\x07\n"})
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        assert str(result) == (
+            f"The server rejected the dictionary search (HTTP 400). The server "
+            f"said: {body}"
+        )
+
+    def test_an_error_type_is_capped_at_100_characters(self):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("t" * 5000, "No.")),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, "
+            + "t" * 100
+            + "). The server said: No."
+        )
+
+    def test_an_error_type_of_exactly_100_characters_is_named_whole(self):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("t" * 99 + "z", "No.")),
+            operation=OPERATION,
+        )
+        assert f"(HTTP 400, {'t' * 99}z)" in str(result)
+
+    def test_an_error_type_is_cleaned_before_it_is_capped(self):
+        padded = "\x1b" * 60 + " \n\t" + "a" * 60 + "\r\n\x07  " + "b" * 60 + "\x00  "
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body(padded, "No.")),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, "
+            + "a" * 60
+            + " "
+            + "b" * 39
+            + "). The server said: No."
+        )
+
+    def test_a_token_in_the_error_type_is_redacted(self):
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJlLXZhbHVl"
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body(f"Bearer {token}", "No.")),
+            operation=OPERATION,
+        )
+        assert token not in str(result)
+        assert token[:10] not in str(result)
+
+    @pytest.mark.parametrize("error_type", [None, 400, ["bad_request"], "", " \x1b\n"])
+    def test_an_error_type_with_no_printable_text_names_the_status_alone(
+        self, error_type
+    ):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body(error_type, "No.")),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400). The server said: No."
+        )
+
+    def test_c1_controls_become_spaces(self):
+        result = translate_transport_error(
+            TransportValidationError(
+                400,
+                _error_body(
+                    "bad\x9b31mrequest",
+                    "First\x80second\x9b2Jthird\x9d0;title\x9cfourth\x9fend",
+                ),
+            ),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, bad 31mrequest). "
+            "The server said: First second 2Jthird 0;title fourth end"
+        )
+
+    @pytest.mark.parametrize("code_point", range(0x80, 0xA0))
+    def test_every_c1_control_becomes_a_space(self, code_point):
+        result = translate_transport_error(
+            TransportValidationError(
+                400, _error_body("bad_request", f"left{chr(code_point)}right")
+            ),
+            operation=OPERATION,
+        )
+        assert str(result).endswith("The server said: left right")
+
+    @pytest.mark.parametrize(
+        "code_point",
+        [
+            0x061C,
+            0x200E,
+            0x200F,
+            0x202A,
+            0x202B,
+            0x202C,
+            0x202D,
+            0x202E,
+            0x2066,
+            0x2067,
+            0x2068,
+            0x2069,
+        ],
+    )
+    def test_every_bidirectional_control_becomes_a_space(self, code_point):
+        control = chr(code_point)
+        result = translate_transport_error(
+            TransportValidationError(
+                400,
+                _error_body(f"bad{control}request", f"left{control}right"),
+            ),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, bad request). "
+            "The server said: left right"
+        )
+
+    def test_a_message_of_only_bidirectional_and_c1_controls_keeps_the_raw_body(self):
+        body = json.dumps({"message": "\u202e\x9b\u2066\u200f"})
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        assert str(result) == (
+            f"The server rejected the dictionary search (HTTP 400). The server "
+            f"said: {body}"
+        )
+
+    def test_ordinary_non_ascii_text_is_quoted_unchanged(self):
+        text = (
+            "\u00a1Caf\u00e9 na\u00efve \u00df\u00ff \u0416\u0443\u043a "
+            "\u05e9\u05dc\u05d5\u05dd \u0645\u0631\u062d\u0628\u0627 "
+            "\u67e5\u8be2 \u65e5\u672c\u8a9e \U0001f600 "
+            "\U0001f469\u200d\U0001f4bb"
+        )
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("requ\u00eate_\u67e5", text)),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, "
+            "requ\u00eate_\u67e5). The server said: " + text
+        )
+
+    def test_a_lone_surrogate_in_the_message_leaves_the_text_encodable(self):
+        body = '{"errorType":"bad_request","message":"bad \\ud800 thing"}'
+        exc = TransportValidationError(400, body)
+        assert json.loads(exc.body)["message"] == "bad \ud800 thing"
+
+        message = str(translate_transport_error(exc, operation=OPERATION))
+
+        assert message.encode("utf-8").decode("utf-8") == message
+        assert message == (
+            "The server rejected the dictionary search (HTTP 400, bad_request). "
+            "The server said: bad thing"
+        )
+
+    @pytest.mark.parametrize("surrogate", ["\ud800", "\udbff", "\udc00", "\udfff"])
+    def test_every_lone_surrogate_becomes_a_space(self, surrogate):
+        result = translate_transport_error(
+            TransportValidationError(
+                400, _error_body("bad_request", f"left{surrogate}right")
+            ),
+            operation=OPERATION,
+        )
+        str(result).encode("utf-8")
+        assert str(result).endswith("The server said: left right")
+
+    def test_a_lone_surrogate_in_the_error_type_leaves_the_label_encodable(self):
+        result = translate_transport_error(
+            TransportValidationError(400, _error_body("bad\udfffrequest", "No.")),
+            operation=OPERATION,
+        )
+        str(result).encode("utf-8")
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400, bad request). "
+            "The server said: No."
+        )
+
+    def test_a_message_of_only_lone_surrogates_keeps_the_raw_body(self):
+        body = json.dumps({"message": "\ud800\udbff"})
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        str(result).encode("utf-8")
+        assert str(result) == (
+            f"The server rejected the dictionary search (HTTP 400). The server "
+            f"said: {body}"
+        )
+
+    def test_an_escaped_surrogate_pair_is_kept_as_its_character(self):
+        body = '{"errorType":"bad_request","message":"fine \\ud83d\\ude00 here"}'
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        assert str(result).endswith("The server said: fine \U0001f600 here")
+
+    def test_a_body_nested_too_deeply_to_decode_keeps_the_raw_body(self):
+        body = "[" * 100_000 + "]" * 100_000
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        assert type(result) is PicSureValidationError
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400). The server "
+            "said: " + "[" * 200
+        )
+
+    def test_a_non_json_400_keeps_the_truncated_raw_body(self):
+        result = translate_transport_error(
+            TransportValidationError(400, "<html>" + "x" * 500),
+            operation=OPERATION,
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400). The server "
+            "said: " + ("<html>" + "x" * 500)[:200]
+        )
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            json.dumps({"errorType": "bad_request", "detail": "no message here"}),
+            json.dumps({"errorType": "bad_request", "message": {"nested": "x"}}),
+            json.dumps({"errorType": "bad_request", "message": "  "}),
+            json.dumps(["bad_request", "a list"]),
+            json.dumps("a bare string"),
+        ],
+    )
+    def test_json_without_a_string_message_keeps_the_raw_body(self, body):
+        result = translate_transport_error(
+            TransportValidationError(400, body), operation=OPERATION
+        )
+        assert str(result) == (
+            "The server rejected the dictionary search (HTTP 400). The server "
+            f"said: {body}"
+        )
+
+    def test_a_502_with_a_json_message_keeps_the_raw_body(self):
+        body = _error_body("bad_gateway", "HPDS did not answer.")
+        result = translate_transport_error(
+            TransportServerError(502, body), operation=OPERATION
+        )
+        assert type(result) is PicSureServerError
+        assert str(result) == (
+            "The server failed to complete the dictionary search (HTTP 502) and "
+            "may be temporarily unavailable. Try again shortly. The server said: "
+            + body[:200]
+        )

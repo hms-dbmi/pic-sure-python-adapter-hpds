@@ -106,14 +106,38 @@ class TransportServerError(TransportError):
         super().__init__(f"HTTP {status_code}: {self.body[:200]}")
 
 
+class TransportServiceBusyError(TransportServerError):
+    """HTTP 503 carrying ``errorType: service_unavailable``.
+
+    The server sends this when another request for the same query is
+    still in progress and holds the query's lock. The busy request has
+    a run or a download in flight, so the job flow waits and sends the
+    download again rather than failing. Everywhere else it is the
+    :class:`TransportServerError` it subclasses, and translates and
+    resends the same way.
+    """
+
+
+class TransportBackendNotConfiguredError(TransportServerError):
+    """HTTP 503 carrying ``errorType: backend_not_configured``.
+
+    The deployment has no HPDS backend configured for the route that
+    was called. That is a server configuration problem that does not
+    clear on its own, so nothing resends or polls through it, and the
+    translator names it as a configuration error rather than as a
+    temporary outage.
+    """
+
+
 class _TransportStructuredError(TransportError):
     """Base class for server responses with a documented error payload.
 
     The stored ``body`` and ``server_message`` are both redacted.
 
-    This is where the two error trees stop being parallel. Both
-    subclasses hang here, directly under :class:`TransportError`, while
-    each public counterpart hangs under the class for its status:
+    This is where the two error trees stop being parallel. Every
+    subclass hangs here, directly under :class:`TransportError`, while
+    the public counterpart of each consent class hangs under the class
+    for its status:
 
     * :class:`TransportConsentLookupError` is a sibling of
       :class:`TransportServerError`, so ``except TransportServerError``
@@ -156,6 +180,21 @@ class TransportConsentDeniedError(_TransportStructuredError):
 
 class TransportConsentLookupError(_TransportStructuredError):
     """The server could not resolve the caller's consent permissions."""
+
+
+class TransportResultNotReadyError(_TransportStructuredError):
+    """The result of a query job cannot be downloaded yet.
+
+    The server answers the result route with a 409 carrying
+    ``result_not_ready`` when the job is still queued or running, when
+    the result was lost to a server restart, and when it is being run
+    again after the caller's access changed. In every case the server
+    has a run in flight, so the caller goes back to polling status
+    rather than failing. It is not a
+    :class:`TransportValidationError`, which is what any other 409
+    becomes, and it has no public counterpart of its own: one that
+    outlives the wait is translated to ``PicSureConnectionError``.
+    """
 
 
 class TransportConnectionError(TransportError):

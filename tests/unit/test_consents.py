@@ -154,7 +154,7 @@ class TestFetchConsentsRefusalIsNotAvailability:
         with pytest.raises(PicSureAuthorizationError) as exc_info:
             fetch_consents(_make_client())
         message = str(exc_info.value)
-        assert "not authorized for it" in message
+        assert "does not have access to this request" in message
         assert "unavailable" not in message
 
     @respx.mock
