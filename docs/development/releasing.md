@@ -69,12 +69,13 @@ release notes. Adapter 4.0.0 was this case: PIC-SURE 5.0.0 removed the `/v3` que
 
 ## Server compatibility
 
-Each adapter line works with exactly one PIC-SURE line today. Adapter 4.x needs PIC-SURE 5.0.0 or
-later, and adapter 3.x works only with PIC-SURE 4.1.x. Check this table before every release and
-update it in the release PR.
+Each adapter line works with exactly one PIC-SURE line today. Adapter 5.x needs PIC-SURE 6.0.0 or
+later, adapter 4.x needs PIC-SURE 5.0.0 or later, and adapter 3.x works only with PIC-SURE 4.1.x.
+Check this table before every release and update it in the release PR.
 
 | Adapter | Minimum PIC-SURE | Last PIC-SURE tested | Why |
 | --- | --- | --- | --- |
+| 5.0.x | 6.0.0 | Not yet tested | Saves a query as a chosen result type and sends `sample` on dataframe exports. PIC-SURE 6.0.0 added both, along with per-user query ownership and the 409 `result_not_ready` answer the adapter polls through. |
 | 4.0.x | 5.0.0 | Not recorded | Calls the unversioned `/hpds/{backend}/query` routes and polls status and result with GET. PIC-SURE 4.1.x serves neither. |
 | 3.0.x | 4.1.0 | 4.1.x | Calls `/hpds/{backend}/v3/query` with POST status and result. PIC-SURE 5.0.0 removed those routes. |
 
