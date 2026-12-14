@@ -1217,9 +1217,9 @@ route can go after that.</p>
 release on the day production upgrades, with no window. The release owner records why in the
 release notes. Adapter 4.0.0 was this case: PIC-SURE 5.0.0 removed the <code>/v3</code> query routes.</p>
 <h2 id="server-compatibility">Server compatibility<a class="headerlink" href="#server-compatibility" title="Permanent link">&para;</a></h2>
-<p>Each adapter line works with exactly one PIC-SURE line today. Adapter 4.x needs PIC-SURE 5.0.0 or
-later, and adapter 3.x works only with PIC-SURE 4.1.x. Check this table before every release and
-update it in the release PR.</p>
+<p>Each adapter line works with exactly one PIC-SURE line today. Adapter 5.x needs PIC-SURE 6.0.0 or
+later, adapter 4.x needs PIC-SURE 5.0.0 or later, and adapter 3.x works only with PIC-SURE 4.1.x.
+Check this table before every release and update it in the release PR.</p>
 <table>
 <thead>
 <tr>
@@ -1230,6 +1230,12 @@ update it in the release PR.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>5.0.x</td>
+<td>6.0.0</td>
+<td>Not yet tested</td>
+<td>Saves a query as a chosen result type and sends <code>sample</code> on dataframe exports. PIC-SURE 6.0.0 added both, along with per-user query ownership and the 409 <code>result_not_ready</code> answer the adapter polls through.</td>
+</tr>
 <tr>
 <td>4.0.x</td>
 <td>5.0.0</td>
