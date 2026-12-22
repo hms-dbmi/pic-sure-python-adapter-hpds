@@ -23,9 +23,14 @@ know that step, but together they're the recommended on-ramp:
 | `9_Save_Query_By_Name.ipynb`                | `saveQueryByName()` — persist a query under a name on an auth platform. |
 | `10_Genomic_Filtering.ipynb`                | `buildGenomicFilter()` — filter by gene, consequence, frequency, and severity using `GenomicFilterKey` / `VariantSeverity`; variant result types. |
 
-All eleven notebooks read your PIC-SURE access token from `notebooks/token.txt`
-(one line, no trailing newline required). The file is gitignored by
-the repo-wide `*.token` / `token.txt` rules — don't commit it.
+Of the eleven notebooks, eight connect to an authorized platform and read
+your PIC-SURE access token from `notebooks/token.txt` (one line, no trailing
+newline required): `0`, `1`, `2`, `5`, `6`, `7`, `9` and `10`. The file is
+gitignored by the repo-wide `*.token` / `token.txt` rules. Don't commit it.
+
+`3_Open_Query.ipynb`, `4_Complex_Open_Queries.ipynb` and
+`8_Remove_and_Replace_Query_Functions.ipynb` connect to an open platform and
+need no token.
 
 ## Why a dedicated directory?
 

@@ -156,6 +156,16 @@ enough to tell them apart:
 | The token is accepted but the account may not do this | `PicSureAuthError` | `PicSureAuthorizationError` (HTTP 403), or `PicSureConsentDeniedError` when the refusal is a consent decision |
 | No usable response came back | `PicSureConnectionError` | `PicSureConnectionError`, `PicSureTLSError` (rejected certificate), or `PicSureServerError` (HTTP 5xx), with `PicSureConsentLookupError` for a failed server-side consent lookup |
 
+A `PicSureAuthorizationError` names the server's reason when it gives a
+known one: a query submitted by another user, which only its owner can
+read, or a long-term token that is no longer valid and needs replacing
+with a fresh copy from PIC-SURE. Any other 403 says the account does not
+have access to the request. A `PicSureServerError` for HTTP 503 with
+`backend_not_configured` is a server configuration error and is raised
+at once; a result download answered 503 with `service_unavailable` is
+waited out inside the session's `timeout`, like a result that is not
+ready yet.
+
 ```
 PicSureError
 ├── PicSureAuthError
