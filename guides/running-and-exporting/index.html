@@ -1093,7 +1093,10 @@ in that case).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">df</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">runQuery</span><span class="p">(</span><span class="n">my_query</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="s2">&quot;participant&quot;</span><span class="p">)</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">df</span><span class="o">.</span><span class="n">head</span><span class="p">()</span>
 </code></pre></div>
-<p>Returns a pandas DataFrame with one row per participant.</p>
+<p>Returns a pandas DataFrame with one row per participant. The global
+variables <code>\\_consents\\</code>, <code>\\_source_subject_id\\</code> and
+<code>\\_source_sample_id\\</code> come before the query's own columns; timestamp
+results and PFB exports carry them too.</p>
 <h3 id="time-series-data">Time Series Data<a class="headerlink" href="#time-series-data" title="Permanent link">&para;</a></h3>
 <p>Get time-series data as a DataFrame:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">df</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">runQuery</span><span class="p">(</span><span class="n">my_query</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="s2">&quot;timestamp&quot;</span><span class="p">)</span>
