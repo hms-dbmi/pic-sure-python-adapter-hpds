@@ -10,6 +10,7 @@ import picsure
 from picsure._models.clause import Clause, PhenotypicFilterType
 from picsure._models.session import Session
 from picsure._services._hpds_paths import query_metadata_path, query_prefix
+from picsure._services.query_run import GLOBAL_VARIABLES
 from picsure._services.search import (
     _CONCEPTS_PATH,
     _DEFAULT_PAGE_SIZE,
@@ -921,7 +922,7 @@ class TestSessionRunQueryByID:
         assert submit.call_count == 1
         assert json.loads(submit.calls.last.request.content) == {
             "query": {
-                "select": ["\\phs1\\age\\"],
+                "select": [*GLOBAL_VARIABLES, "\\phs1\\age\\"],
                 "phenotypicClause": None,
                 "genomicFilters": [],
                 "expectedResultType": sent_type,
@@ -950,7 +951,7 @@ class TestSessionRunQueryByID:
 
         assert json.loads(submit.calls.last.request.content) == {
             "query": {
-                "select": ["\\phs1\\age\\"],
+                "select": [*GLOBAL_VARIABLES, "\\phs1\\age\\"],
                 "phenotypicClause": None,
                 "genomicFilters": [],
                 "expectedResultType": "DATAFRAME",

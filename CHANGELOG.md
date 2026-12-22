@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- Participant and timestamp results, PFB exports, and queries `saveQueryByName` saves as one of those types include the global variables `\\_consents\\`, `\\_source_subject_id\\` and `\\_source_sample_id\\` as their first columns, as exports from the PIC-SURE UI do. A deployment without these variables returns them as empty columns.
+- **BREAKING:** `connect()` reads `/psama/user/me/consents` as a flat list, the format PSAMA serves from the harmonization release on. Older PSAMA versions are no longer supported: `connect()` raises `PicSureConnectionError` against one.
+
 ## [5.0.0] - 2026-12-11
 
 ### Changed

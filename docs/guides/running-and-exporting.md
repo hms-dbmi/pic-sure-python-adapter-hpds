@@ -31,7 +31,10 @@ df = session.runQuery(my_query, type="participant")
 df.head()
 ```
 
-Returns a pandas DataFrame with one row per participant.
+Returns a pandas DataFrame with one row per participant. The global
+variables `\\_consents\\`, `\\_source_subject_id\\` and
+`\\_source_sample_id\\` come before the query's own columns; timestamp
+results and PFB exports carry them too.
 
 ### Time Series Data
 

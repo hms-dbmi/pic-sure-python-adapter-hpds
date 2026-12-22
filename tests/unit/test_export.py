@@ -11,6 +11,7 @@ from picsure._models.count_result import CountResult
 from picsure._models.query import Query
 from picsure._services._hpds_paths import query_prefix
 from picsure._services.export import export_csv, export_pfb, export_tsv
+from picsure._services.query_run import GLOBAL_VARIABLES
 from picsure._transport.client import PicSureClient
 from picsure.errors import (
     PicSureConnectionError,
@@ -111,7 +112,7 @@ class TestExportPFBHappyPath:
         assert body["query"]["expectedResultType"] == "DATAFRAME_PFB"
         # The filter variable is returned as a PFB column without being
         # repeated in includeConcepts.
-        assert body["query"]["select"] == ["\\phs1\\sex\\"]
+        assert body["query"]["select"] == [*GLOBAL_VARIABLES, "\\phs1\\sex\\"]
 
     @respx.mock
     def test_export_pfb_sends_sample(self, tmp_path):

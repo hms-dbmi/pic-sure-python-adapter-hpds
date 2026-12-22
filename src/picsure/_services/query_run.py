@@ -81,6 +81,15 @@ _DATAFRAME_RESULT_TYPES = frozenset({"DATAFRAME", "DATAFRAME_TIMESERIES"})
 _PFB_SAVE_TYPE = "pfb"
 _PFB_RESULT_TYPE = "DATAFRAME_PFB"
 
+# Global variables every participant-level result carries, before the
+# query's own columns, as the PIC-SURE UI adds them to every export.
+GLOBAL_VARIABLES = (
+    "\\_consents\\",
+    "\\_source_subject_id\\",
+    "\\_source_sample_id\\",
+)
+_PARTICIPANT_LEVEL_RESULT_TYPES = _DATAFRAME_RESULT_TYPES | {_PFB_RESULT_TYPE}
+
 _STATUS_AVAILABLE = "AVAILABLE"
 _STATUS_ERROR = "ERROR"
 
@@ -662,7 +671,8 @@ def build_query_body(
 
     Normalizes the query into a phenotypic filter tree and a list of
     ``includeConcepts``; the tree becomes ``phenotypicClause`` and the
-    concept paths become the top-level ``select`` array.
+    concept paths become the top-level ``select`` array. A participant,
+    timestamp or PFB result also selects :data:`GLOBAL_VARIABLES`, first.
 
     Notes:
         No ``resourceUUID`` is sent: the gateway selects the HPDS backend
@@ -680,6 +690,8 @@ def build_query_body(
         members it does not know.
     """
     filter_tree, select_paths, genomic = _split(query)
+    if expected_result_type in _PARTICIPANT_LEVEL_RESULT_TYPES:
+        select_paths = list(dict.fromkeys([*GLOBAL_VARIABLES, *select_paths]))
     phenotypic = filter_tree.to_query_json() if filter_tree is not None else None
     inner: dict[str, object] = {
         "select": select_paths,
